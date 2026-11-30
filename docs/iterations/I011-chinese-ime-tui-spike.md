@@ -157,3 +157,9 @@ For continuation after PR creation, use [Issue #40](https://github.com/wjhuang88
 [PR #41](https://github.com/wjhuang88/vita/pull/41), its exact HEAD checks/reviewer
 comments, this iteration log and the runnable
 [prototype README](../../prototypes/ime-input-spike/README.md).
+
+## Third independent review — 2026-11-30
+
+Copilot review of `22a095fcc24b39dbffc9f6975391163c67b90312` reported eight new actionable findings (despite green CI). The replacement decoder in `cc5d1cabc3f06c2f64a0828513590a05cefd7fff` retains multi-byte escape prefixes, CSI discard and paste quarantine across idle time; nested ESC restarts CSI framing; OSC/DCS/SOS/PM/APC payloads are discarded through terminators, with bounded state. Delete is mapped and malformed UTF-8 no longer consumes the following ASCII key. Lone ESC may announce cancellation but retains its framing prefix; Ctrl+G is the unambiguous cancellation key in ground state. Unterminated control frames do not automatically become text; Ctrl+C exits. This is a conservative terminal subset, not a general-purpose VT parser or authenticated user gesture channel.
+
+PTY regression `a81a949eaf95c93796530493004de2ca32ad6d5e` exercises split start marker, delays exceeding old 80ms/2s timers, punctuation and preedit payloads with embedded Ctrl+D, terminator recovery, unknown CSI and OSC/DCS, and Ctrl+C on an incomplete frame. New exact-head CI and independent re-review are required; do not reuse prior green CI as approval. Native Kmscon and production safe paste remain open.
