@@ -27,7 +27,7 @@ demonstration panel. This distinct gesture is intentional: legacy PTYs
 cannot reliably distinguish a second key press from Enter auto-repeat.
 **F2** or **Ctrl+Space** (when the terminal sends it) toggles English mode;
 **Tab/PageDown** and **Shift+Tab/PageUp** navigate candidate pages,
-**Esc** cancels preedit, **Backspace** deletes preedit or a whole Unicode
+**Ctrl+G** cancels preedit immediately; a standalone **Esc** also cancels after a short delay while retaining its framing prefix. Recognized VT framing bytes following Esc still enter control decoding, **Backspace** deletes preedit or a whole Unicode
 grapheme, and **Ctrl+C** exits and restores terminal state.
 
 Host-IME committed Unicode characters are treated as direct text,
@@ -84,3 +84,7 @@ distribution image. This experiment only records a dependency tree and
 compilation evidence; it does not license or approve a Vita release.
 See [source](https://github.com/goliajp/inputx) and
 [crate docs](https://docs.rs/inputx-pinyin/1.4.0/inputx_pinyin/).
+
+### Conservative control-frame handling
+
+Incomplete CSI, OSC/DCS and bracketed-paste frames retain discard/framing state across idle periods; no timer releases their payload into the editor. The bounded decoder discards unsupported string controls through BEL (OSC only) or ESC-backslash (string terminator). Ctrl+C exits even if a frame is unfinished. Safe arbitrary text paste and general-purpose terminal protocol compatibility remain outside this experiment. The PTY regression checks both committed text and preedit, delayed framing, embedded submit bytes and recovery after a valid terminator.
