@@ -241,32 +241,69 @@ def keyboard_run(exe):
 
 
 def unsolicited_paste_run(exe):
-    # Even without requesting bracketed paste, a remote/unsolicited
-    # terminal may send ESC[200~ and omit its closing ESC[201~.
-    # The stream parser must never buffer the whole payload or swallow ^C.
+    # Exercise delayed, fragmented framing and incomplete paste; inspect both
+    # composition and committed text, including an embedded submit shortcut.
     master, slave, original, proc = open_session(exe)
     output = bytearray()
     screen = TerminalScreen()
+
+    def drain_for(seconds):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            read_more(master, output, screen, 0.1)
+
+    def assert_empty():
+        assert "S=0 E=0" in screen.text(), \
+            f"control payload mutated/submitted editor: {screen.text()!r}"
+        preedit = next(row for row in screen.text().splitlines() if "拼音:" in row)
+        assert not preedit.split("拼音:", 1)[1].strip(" │"), \
+            f"control payload leaked into preedit: {preedit!r}"
+
     try:
         until(master, output, screen,
               lambda: tty_raw(slave) and "S=0 E=0" in screen.text(),
               "unsolicited-paste initial TUI")
-        os.write(master, b"\x1b[200~")
-        # Separate marker and contents, ensuring the open marker enters
-        # the reader rather than relying on terminal paste negotiation.
-        time.sleep(0.10)
-        os.write(master, b"Z" * 4096)
-        for _ in range(6):
-            read_more(master, output, screen, 0.10)
-        assert "S=0 E=0" in screen.text(), \
-            "unsolicited incomplete paste mutated committed editor"
-        assert "拼音:" in screen.text(), "terminal lost original UI"
+        os.write(master, b"\x1b[200")
+        drain_for(0.25)  # longer than the old escape timeout
+        os.write(master, b"~")
+        drain_for(2.25)  # longer than the old paste timeout
+        os.write(master, b"!Z" * 2048 + b"\x04")
+        drain_for(0.5)
+        assert_empty()
+
+        # Close quarantine, then prove input really resumes, not merely that
+        # the UI stopped processing everything.
+        os.write(master, b"\x1b[201~!")
+        until(master, output, screen,
+              lambda: "S=0 E=1" in screen.text() and "文本: !" in screen.text(),
+              "normal input after complete paste terminator")
+        os.write(master, b"\x7f")
+        until(master, output, screen,
+              lambda: "S=0 E=0" in screen.text(),
+              "editor cleared")
+        for prefix, suffix in [(b"\x1b[199", b"99\x04~"),
+                               (b"\x1b]", b"payload!\x04\x07"),
+                               (b"\x1bP", b"payload!\x04\x1b\\")]:
+            os.write(master, prefix)
+            drain_for(0.25)
+            os.write(master, suffix)
+            drain_for(0.25)
+            assert_empty()
+        os.write(master, b"\x1b[?\x1b[200~!\x04\x1b[201~")
+        drain_for(0.25)
+        assert_empty()
+
+        # Deliberately leave a second paste unfinished; Ctrl+C must still
+        # terminate and restore the actual controlling terminal.
+        os.write(master, b"\x1b[200~!")
+        drain_for(0.25)
+        assert_empty()
         os.write(master, b"\x03")
         proc.wait(timeout=5)
         assert proc.returncode == 0, \
             f"Ctrl+C swallowed by unfinished paste; status={proc.returncode}"
         assert_tty_restored(slave, original)
-        print("VITA_IME_UNSOLICITED_PASTE_OK bounded_discard ctrl_c termios")
+        print("VITA_IME_UNSOLICITED_PASTE_OK delayed_frames no_preedit_or_submit ctrl_c termios")
     finally:
         close_session(master, slave, proc)
 
