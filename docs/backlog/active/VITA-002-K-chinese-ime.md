@@ -70,3 +70,5 @@ because a standalone host PTY demo works.
 
 Progress and resumed-task checkpoint: [#40](https://github.com/wjhuang88/vita/issues/40)
 and [I011](../../iterations/I011-chinese-ime-tui-spike.md).
+
+Third review checkpoint (2026-11-30): eight new findings on `22a095fc` require the revised persistent-framing decoder and delayed PTY regressions in PR #41. Stage 1 remains Active until exact-head checks and independent re-review close. No timeout-based release of control payloads, and no claim of general-purpose VT or authenticated user input.
