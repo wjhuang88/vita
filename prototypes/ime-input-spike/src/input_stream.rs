@@ -28,7 +28,10 @@ enum State {
     Csi,
     Ss3,
     Paste,
-    StringControl { osc: bool, escaped: bool },
+    StringControl {
+        osc: bool,
+        escaped: bool,
+    },
 }
 
 #[derive(Default)]
