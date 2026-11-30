@@ -1,18 +1,16 @@
-//! Small bounded byte-stream decoder for the offline PTY experiment.
+//! Bounded, discard-only VT input subset for the offline IME experiment.
 //!
-//! Crucially this path NEVER uses crossterm::event::{poll, read}. Crossterm's
-//! default-enabled bracketed-paste parser can buffer without a length cap.
-//! We explicitly discard *all* unsolicited bracketed-paste contents, bound
-//! escape sequences and UTF-8 state, and always recognize Ctrl+C even inside
-//! malformed or unfinished paste. This is not a general-purpose VT parser.
+//! No time-based release of framed control payloads. Only a lone ESC may
+//! announce cancellation after a delay, and its prefix is retained so a
+//! delayed CSI/OSC/DCS introducer still enters quarantine.
+//! This is not a general-purpose terminal parser or authenticated input.
 use std::time::{Duration, Instant};
 
 use vita_ime_input_spike::Input;
 
 const ESC: u8 = 0x1b;
-const ESC_LIMIT: usize = 16;
 const ESC_TIMEOUT: Duration = Duration::from_millis(80);
-const PASTE_TIMEOUT: Duration = Duration::from_secs(2);
+const CSI_LIMIT: usize = 16;
 const PASTE_END: &[u8] = b"\x1b[201~";
 
 #[derive(Debug, PartialEq)]
@@ -21,14 +19,25 @@ pub enum Decoded {
     Exit,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum State {
+    #[default]
+    Ground,
+    Escape,
+    EscapeIntermediate,
+    Csi,
+    Ss3,
+    Paste,
+    StringControl { osc: bool, escaped: bool },
+}
+
 #[derive(Default)]
 pub struct Decoder {
-    escape: Vec<u8>,
+    state: State,
     esc_since: Option<Instant>,
-    discard_csi_since: Option<Instant>,
-    in_paste: bool,
-    paste_since: Option<Instant>,
-    paste_tail: Vec<u8>,
+    csi: Vec<u8>,
+    csi_discard: bool,
+    paste_match: usize,
     utf8: Vec<u8>,
 }
 
@@ -37,181 +46,231 @@ impl Decoder {
         Self::default()
     }
 
-    fn reset_escape(&mut self) {
-        self.escape.clear();
+    fn ground(&mut self) {
+        self.state = State::Ground;
         self.esc_since = None;
+        self.csi.clear();
+        self.csi_discard = false;
+        self.paste_match = 0;
+        self.utf8.clear();
     }
 
-    fn reset_paste(&mut self) {
-        self.in_paste = false;
-        self.paste_since = None;
-        self.paste_tail.clear();
+    fn escape(&mut self) {
+        self.ground();
+        self.state = State::Escape;
+        self.esc_since = Some(Instant::now());
     }
 
-    /// Called even if no bytes arrive. An incomplete escape becomes one Esc
-    /// key after a short timeout, while a partial paste is dropped entirely.
+    /// A solitary ESC may cancel composition, but keep its framing prefix.
+    /// CSI, paste and string-control states never expire into normal input.
     pub fn tick(&mut self) -> Vec<Decoded> {
+        if self.state == State::Escape
+            && self
+                .esc_since
+                .is_some_and(|start| start.elapsed() >= ESC_TIMEOUT)
+        {
+            self.esc_since = None;
+            return vec![Decoded::Editor(Input::Escape)];
+        }
+        Vec::new()
+    }
+
+    pub fn feed(&mut self, bytes: &[u8]) -> Vec<Decoded> {
         let mut out = Vec::new();
-        if self
-            .esc_since
-            .is_some_and(|start| start.elapsed() >= ESC_TIMEOUT)
-        {
-            self.reset_escape();
-            out.push(Decoded::Editor(Input::Escape));
-        }
-        if self
-            .discard_csi_since
-            .is_some_and(|start| start.elapsed() >= ESC_TIMEOUT)
-        {
-            self.discard_csi_since = None;
-        }
-        if self
-            .paste_since
-            .is_some_and(|start| start.elapsed() >= PASTE_TIMEOUT)
-        {
-            self.reset_paste();
+        for &byte in bytes {
+            if byte == 0x03 {
+                self.ground();
+                out.push(Decoded::Exit);
+                // Nothing following an exit in the same chunk is actionable.
+                break;
+            }
+            match self.state {
+                State::Ground => self.text(byte, &mut out),
+                State::Escape => self.after_escape(byte, &mut out),
+                State::EscapeIntermediate => {
+                    if byte == ESC {
+                        self.escape();
+                    } else if (0x30..=0x7e).contains(&byte) {
+                        self.ground();
+                    }
+                }
+                State::Csi => self.csi_byte(byte, &mut out),
+                State::Ss3 => {
+                    if byte == ESC {
+                        self.escape();
+                    } else if (0x40..=0x7e).contains(&byte) {
+                        let key = if self.csi_discard {
+                            None
+                        } else {
+                            match byte {
+                                b'Q' => Some(Input::ToggleMode),
+                                b'S' => Some(Input::Submit),
+                                b'D' => Some(Input::Left),
+                                b'C' => Some(Input::Right),
+                                _ => None,
+                            }
+                        };
+                        self.ground();
+                        if let Some(key) = key {
+                            out.push(Decoded::Editor(key));
+                        }
+                    } else {
+                        self.csi_discard = true;
+                    }
+                }
+                State::Paste => {
+                    // Fixed-size prefix matcher; no payload is retained.
+                    if byte == PASTE_END[self.paste_match] {
+                        self.paste_match += 1;
+                        if self.paste_match == PASTE_END.len() {
+                            self.ground();
+                        }
+                    } else {
+                        self.paste_match = usize::from(byte == ESC);
+                    }
+                }
+                State::StringControl { osc, escaped } => {
+                    if (osc && byte == 0x07) || (escaped && byte == b'\\') {
+                        self.ground();
+                    } else {
+                        self.state = State::StringControl {
+                            osc,
+                            escaped: byte == ESC,
+                        };
+                    }
+                }
+            }
         }
         out
     }
 
-    pub fn feed(&mut self, bytes: &[u8]) -> Vec<Decoded> {
-        let mut result = Vec::new();
-        for &byte in bytes {
-            // Safety invariant: Ctrl+C is never swallowed by an incomplete
-            // ESC prefix, unsolicited paste or malformed UTF-8.
-            if byte == 0x03 {
-                self.reset_escape();
-                self.reset_paste();
-                self.utf8.clear();
-                result.push(Decoded::Exit);
-                continue;
+    fn after_escape(&mut self, byte: u8, out: &mut Vec<Decoded>) {
+        let announced = self.esc_since.is_none();
+        self.esc_since = None;
+        match byte {
+            ESC => self.escape(),
+            b'[' => self.state = State::Csi,
+            b'O' => self.state = State::Ss3,
+            b']' => {
+                self.state = State::StringControl {
+                    osc: true,
+                    escaped: false,
+                };
             }
-            // Bound lifetime when input continues but the closing marker is
-            // absent. No paste content is retained or sent to the editor.
-            if self.in_paste {
-                if self
-                    .paste_since
-                    .is_some_and(|start| start.elapsed() >= PASTE_TIMEOUT)
-                {
-                    self.reset_paste();
-                } else {
-                    self.paste_tail.push(byte);
-                    if self.paste_tail.len() > PASTE_END.len() {
-                        self.paste_tail.remove(0);
-                    }
-                    if self.paste_tail == PASTE_END {
-                        self.reset_paste();
-                    }
-                    continue;
+            b'P' | b'X' | b'^' | b'_' => {
+                self.state = State::StringControl {
+                    osc: false,
+                    escaped: false,
+                };
+            }
+            0x20..=0x2f => self.state = State::EscapeIntermediate,
+            _ => {
+                self.ground();
+                // After an announced standalone Esc, ordinary text can
+                // resume. Control gestures are deliberately not replayed.
+                if announced && (byte.is_ascii_alphanumeric() || byte >= 0xc2) {
+                    self.text(byte, out);
                 }
             }
-
-            // Reject the complete unknown CSI sequence (including all
-            // parameters), not just its prefix. Never turn its trailing
-            // digits into IME text or an accidental submission.
-            if self.discard_csi_since.is_some() {
-                if (0x40..=0x7e).contains(&byte) {
-                    self.discard_csi_since = None;
-                }
-                continue;
-            }
-            if !self.escape.is_empty() {
-                self.escape.push(byte);
-                self.parse_escape(&mut result);
-                continue;
-            }
-            if byte == ESC {
-                self.escape.push(ESC);
-                self.esc_since = Some(Instant::now());
-                continue;
-            }
-            self.parse_text(byte, &mut result);
         }
-        result
     }
 
-    fn parse_escape(&mut self, out: &mut Vec<Decoded>) {
-        let known: &[(&[u8], Option<Input>)] = &[
-            (b"\x1b[200~", None),                 // enter discard-only paste
-            (b"\x1b[201~", None),                 // stray end marker
-            (b"\x1bOQ", Some(Input::ToggleMode)), // F2
-            (b"\x1bOS", Some(Input::Submit)),     // F4
-            (b"\x1b[12~", Some(Input::ToggleMode)),
-            (b"\x1b[14~", Some(Input::Submit)),
-            (b"\x1b[D", Some(Input::Left)),
-            (b"\x1b[C", Some(Input::Right)),
-            (b"\x1b[5~", Some(Input::PreviousPage)),
-            (b"\x1b[6~", Some(Input::NextPage)),
-            (b"\x1b[Z", Some(Input::PreviousPage)),
-        ];
-        if self.escape.as_slice() == b"\x1b[200~" {
-            self.reset_escape();
-            self.in_paste = true;
-            self.paste_since = Some(Instant::now());
+    fn csi_byte(&mut self, byte: u8, out: &mut Vec<Decoded>) {
+        if byte == ESC {
+            self.escape();
             return;
         }
-        for (sequence, result) in known {
-            if sequence == &self.escape.as_slice() {
-                if let Some(key) = result {
-                    // Input enum is not Clone, so match the specific known
-                    // variants; no owned arbitrary terminal payload occurs.
-                    let input = match key {
-                        Input::ToggleMode => Input::ToggleMode,
-                        Input::Submit => Input::Submit,
-                        Input::Left => Input::Left,
-                        Input::Right => Input::Right,
-                        Input::PreviousPage => Input::PreviousPage,
-                        Input::NextPage => Input::NextPage,
-                        _ => return,
-                    };
-                    out.push(Decoded::Editor(input));
+        if (0x40..=0x7e).contains(&byte) {
+            let paste = !self.csi_discard && self.csi == b"200" && byte == b'~';
+            let key = if self.csi_discard {
+                None
+            } else {
+                match (self.csi.as_slice(), byte) {
+                    (b"", b'D') => Some(Input::Left),
+                    (b"", b'C') => Some(Input::Right),
+                    (b"", b'Z') => Some(Input::PreviousPage),
+                    (b"3", b'~') => Some(Input::Delete),
+                    (b"5", b'~') => Some(Input::PreviousPage),
+                    (b"6", b'~') => Some(Input::NextPage),
+                    (b"12", b'~') => Some(Input::ToggleMode),
+                    (b"14", b'~') => Some(Input::Submit),
+                    _ => None,
                 }
-                self.reset_escape();
+            };
+            self.ground();
+            if paste {
+                self.state = State::Paste;
+            } else if let Some(key) = key {
+                out.push(Decoded::Editor(key));
+            }
+        } else if (0x20..=0x3f).contains(&byte) && self.csi.len() < CSI_LIMIT {
+            if !self.csi_discard {
+                self.csi.push(byte);
+            }
+        } else {
+            // Malformed or overlong sequence: retain discard state until
+            // final byte or a new ESC. No C0 control except Ctrl+C escapes.
+            self.csi_discard = true;
+            self.csi.clear();
+        }
+    }
+
+    fn c1(&mut self, byte: u8) {
+        self.ground();
+        self.state = match byte {
+            0x9b => State::Csi,
+            0x8f => State::Ss3,
+            0x9d => State::StringControl {
+                osc: true,
+                escaped: false,
+            },
+            0x90 | 0x98 | 0x9e | 0x9f => State::StringControl {
+                osc: false,
+                escaped: false,
+            },
+            _ => State::Ground,
+        };
+    }
+
+    fn text(&mut self, byte: u8, out: &mut Vec<Decoded>) {
+        if !self.utf8.is_empty() {
+            if (0x80..=0xbf).contains(&byte) {
+                self.utf8.push(byte);
+                match std::str::from_utf8(&self.utf8) {
+                    Ok(text) => {
+                        let ch = text.chars().next().expect("nonempty UTF-8");
+                        self.utf8.clear();
+                        if ('\u{80}'..='\u{9f}').contains(&ch) {
+                            self.c1(ch as u8);
+                        } else {
+                            out.push(Decoded::Editor(Input::Char(ch)));
+                        }
+                    }
+                    Err(err) if err.error_len().is_some() || self.utf8.len() >= 4 => {
+                        self.utf8.clear();
+                    }
+                    Err(_) => {}
+                }
                 return;
             }
+            // Malformed prefix must not consume the next valid key.
+            self.utf8.clear();
         }
-        // Unknown sequences are dropped, never passed as printable text.
-        // The fixed buffer and idle timeout prevent unbounded growth.
-        if self.escape.len() >= ESC_LIMIT
-            || !known
-                .iter()
-                .any(|(sequence, _)| sequence.starts_with(&self.escape))
-        {
-            // The remainder of an unsupported CSI must be dropped
-            // through its final byte; otherwise e.g. ESC[199...~
-            // becomes printable digits in the user editor.
-            let csi = self.escape.starts_with(b"\x1b[");
-            let final_seen = self
-                .escape
-                .last()
-                .is_some_and(|byte| (0x40..=0x7e).contains(byte));
-            if csi && !final_seen {
-                self.discard_csi_since = Some(Instant::now());
+        let key = match byte {
+            ESC => {
+                self.escape();
+                None
             }
-            self.reset_escape();
-        }
-    }
-
-    fn parse_text(&mut self, byte: u8, out: &mut Vec<Decoded>) {
-        if byte & 0x80 != 0 || !self.utf8.is_empty() {
-            if self.utf8.len() >= 4 {
-                self.utf8.clear();
+            0x80..=0x9f => {
+                self.c1(byte);
+                None
             }
-            self.utf8.push(byte);
-            match std::str::from_utf8(&self.utf8) {
-                Ok(text) => {
-                    if let Some(ch) = text.chars().next() {
-                        out.push(Decoded::Editor(Input::Char(ch)));
-                    }
-                    self.utf8.clear();
-                }
-                Err(err) if err.error_len().is_some() => self.utf8.clear(),
-                Err(_) => {}
+            0xc2..=0xf4 => {
+                self.utf8.push(byte);
+                None
             }
-            return;
-        }
-        let input = match byte {
             0x04 => Some(Input::Submit),
+            0x07 => Some(Input::Escape),
             0x00 => Some(Input::ToggleMode),
             0x08 | 0x7f => Some(Input::Backspace),
             b'\r' | b'\n' => Some(Input::Enter),
@@ -220,8 +279,8 @@ impl Decoder {
             0x21..=0x7e => Some(Input::Char(char::from(byte))),
             _ => None,
         };
-        if let Some(input) = input {
-            out.push(Decoded::Editor(input));
+        if let Some(key) = key {
+            out.push(Decoded::Editor(key));
         }
     }
 }
@@ -230,73 +289,128 @@ impl Decoder {
 mod tests {
     use super::*;
 
+    fn key(input: Input) -> Vec<Decoded> {
+        vec![Decoded::Editor(input)]
+    }
+
     #[test]
-    fn fragmented_utf8_and_explicit_submit_are_bounded() {
-        let mut parser = Decoder::new();
-        assert!(parser.feed(&[0xe4, 0xbd]).is_empty());
+    fn fragmented_utf8_recovers_on_valid_key() {
+        let mut d = Decoder::new();
+        assert!(d.feed(&[0xe4, 0xbd]).is_empty());
+        assert_eq!(d.feed(&[0xa0]), key(Input::Char('你')));
+        assert!(d.feed(&[0xe4]).is_empty());
+        assert_eq!(d.feed(b"x"), key(Input::Char('x')));
+        assert!(d.feed(&[0xe4]).is_empty());
+        assert_eq!(d.feed(b"\x04"), key(Input::Submit));
+        assert!(d.feed(&[0xe4]).is_empty());
+        assert_eq!(d.feed(b"\x7f"), key(Input::Backspace));
+    }
+
+    #[test]
+    fn delayed_paste_prefix_and_payload_remain_quarantined() {
+        let mut d = Decoder::new();
+        assert!(d.feed(b"\x1b[200").is_empty());
+        assert!(d.tick().is_empty());
+        assert!(d.feed(b"~!\x04").is_empty());
+        assert!(d.tick().is_empty());
+        assert!(d.feed(b"!\x04").is_empty());
+        assert!(d.feed(b"\x1b[201~").is_empty());
+        assert_eq!(d.feed(b"x"), key(Input::Char('x')));
+    }
+
+    #[test]
+    fn lone_escape_announces_once_but_retains_delayed_introducer() {
+        let mut d = Decoder::new();
+        assert!(d.feed(b"\x1b").is_empty());
+        d.esc_since = Some(Instant::now() - ESC_TIMEOUT);
+        assert_eq!(d.tick(), key(Input::Escape));
+        assert!(d.tick().is_empty());
+        assert!(d.feed(b"[200~!\x04\x1b[201~").is_empty());
+        assert_eq!(d.feed(b"x"), key(Input::Char('x')));
+    }
+
+    #[test]
+    fn oversized_paste_has_fixed_state_and_exit_priority() {
+        let mut d = Decoder::new();
+        assert!(d.feed(b"\x1b[200~").is_empty());
+        assert!(d.feed(&[b'!'; 512]).is_empty());
+        for _ in 0..256 {
+            assert!(d.feed(&[b'A'; 512]).is_empty());
+        }
+        assert_eq!(d.state, State::Paste);
+        assert!(d.paste_match < PASTE_END.len());
+        assert_eq!(d.feed(b"\x03!\x04"), vec![Decoded::Exit]);
+        assert_eq!(d.state, State::Ground);
+    }
+
+    #[test]
+    fn delayed_unknown_csi_cannot_submit_or_insert() {
+        let mut d = Decoder::new();
+        assert!(d.feed(b"\x1b[199").is_empty());
+        assert!(d.tick().is_empty());
+        assert!(d.feed(b"999999999999999999\x04").is_empty());
+        assert!(d.csi.len() <= CSI_LIMIT);
+        assert!(d.tick().is_empty());
+        assert!(d.feed(b"~").is_empty());
+        assert_eq!(d.feed(b"x"), key(Input::Char('x')));
+    }
+
+    #[test]
+    fn escape_inside_unknown_csi_restarts_framing() {
+        let mut d = Decoder::new();
+        assert!(d.feed(b"\x1b[?\x1b[200~!\x04\x1b[201~").is_empty());
+        assert_eq!(d.feed(b"x"), key(Input::Char('x')));
+    }
+
+    #[test]
+    fn osc_dcs_and_other_string_payloads_never_become_keys() {
+        for prefix in [b"\x1b]".as_slice(), b"\x1bP", b"\x1bX", b"\x1b^", b"\x1b_"] {
+            let mut d = Decoder::new();
+            assert!(d.feed(prefix).is_empty());
+            assert!(d.feed(b"payload!\x04").is_empty());
+            assert!(d.tick().is_empty());
+            assert!(d.feed(b"\x1b").is_empty());
+            assert!(d.feed(b"\\").is_empty());
+            assert_eq!(d.feed(b"x"), key(Input::Char('x')));
+        }
+        let mut d = Decoder::new();
+        assert!(d.feed(b"\x1b]text\x04\x07").is_empty());
+        assert_eq!(d.feed(b"x"), key(Input::Char('x')));
+        assert!(d.feed(b"\x1bPtext").is_empty());
+        assert_eq!(d.feed(b"\x03"), vec![Decoded::Exit]);
+    }
+
+    #[test]
+    fn c1_control_introducers_are_not_printable_payload() {
+        let mut d = Decoder::new();
+        assert!(d.feed(b"\x9b200~!\x04\x1b[201~").is_empty());
+        assert!(d.feed(b"\xc2\x9dpayload\x04\x1b\\").is_empty());
+        assert_eq!(d.feed(b"x"), key(Input::Char('x')));
+    }
+
+    #[test]
+    fn supported_keys_and_cancel() {
+        let mut d = Decoder::new();
+        assert_eq!(d.feed(b"\x1b[D"), key(Input::Left));
+        assert_eq!(d.feed(b"\x1b[3~"), key(Input::Delete));
+        assert_eq!(d.feed(b"\x1bOS"), key(Input::Submit));
+        assert_eq!(d.feed(b"\x1bOQ"), key(Input::ToggleMode));
+        assert_eq!(d.feed(b"\x07"), key(Input::Escape));
         assert_eq!(
-            parser.feed(&[0xa0]),
-            vec![Decoded::Editor(Input::Char('你'))]
-        );
-        assert_eq!(parser.feed(&[0x04]), vec![Decoded::Editor(Input::Submit)]);
-        assert_eq!(
-            parser.feed(b"\r\r"),
+            d.feed(b"\r\r"),
             vec![Decoded::Editor(Input::Enter), Decoded::Editor(Input::Enter)]
         );
     }
 
     #[test]
-    fn unsolicited_incomplete_paste_never_swallows_ctrl_c() {
-        let mut parser = Decoder::new();
-        assert!(parser.feed(b"\x1b[200~").is_empty());
-        assert!(parser.feed(&vec![b'A'; 128 * 1024]).is_empty());
-        assert!(parser.paste_tail.len() <= PASTE_END.len());
-        assert_eq!(parser.feed(&[0x03]), vec![Decoded::Exit]);
-        assert!(!parser.in_paste);
-        assert_eq!(parser.feed(b"x"), vec![Decoded::Editor(Input::Char('x'))]);
-    }
-
-    #[test]
-    fn unsolicited_complete_paste_is_discarded() {
-        let mut parser = Decoder::new();
-        assert!(parser.feed(b"\x1b[200~secret\x1b[201~").is_empty());
-        assert!(!parser.in_paste);
-        assert_eq!(parser.feed(b"y"), vec![Decoded::Editor(Input::Char('y'))]);
-    }
-
-    #[test]
-    fn handles_arrows_function_keys_and_bounded_unknown_escape() {
-        let mut parser = Decoder::new();
-        assert_eq!(parser.feed(b"\x1b[D"), vec![Decoded::Editor(Input::Left)]);
-        assert_eq!(parser.feed(b"\x1bOS"), vec![Decoded::Editor(Input::Submit)]);
-        assert_eq!(
-            parser.feed(b"\x1bOQ"),
-            vec![Decoded::Editor(Input::ToggleMode)]
-        );
-        assert!(parser.feed(b"\x1b[1999999999999999~").is_empty());
-        assert!(parser.escape.is_empty());
-        assert!(parser.discard_csi_since.is_none());
-        assert_eq!(parser.feed(b"x"), vec![Decoded::Editor(Input::Char('x'))]);
-    }
-
-    #[test]
-    fn split_unknown_csi_does_not_inject_ascii_or_ctrl_d() {
-        let mut parser = Decoder::new();
-        assert!(parser.feed(b"\x1b[199").is_empty());
-        // Even Ctrl+D occurring as a literal in a malformed unfinished CSI
-        // is consumed without ever returning an accidental submit.
-        assert!(parser.feed(b"01234").is_empty());
-        assert!(parser.feed(b"~").is_empty());
-        assert_eq!(parser.feed(b"x"), vec![Decoded::Editor(Input::Char('x'))]);
-    }
-
-    #[test]
-    fn timed_out_paste_does_not_trap_later_keys() {
-        let mut parser = Decoder::new();
-        parser.feed(b"\x1b[200~");
-        parser.paste_since = Some(Instant::now() - PASTE_TIMEOUT);
-        assert!(parser.tick().is_empty());
-        assert!(!parser.in_paste);
-        assert_eq!(parser.feed(b"z"), vec![Decoded::Editor(Input::Char('z'))]);
+    fn every_paste_split_point_preserves_framing() {
+        let bytes = b"\x1b[200~!\x04\x1b[201~";
+        for split in 0..=bytes.len() {
+            let mut d = Decoder::new();
+            assert!(d.feed(&bytes[..split]).is_empty());
+            assert!(d.tick().is_empty());
+            assert!(d.feed(&bytes[split..]).is_empty());
+            assert_eq!(d.feed(b"x"), key(Input::Char('x')));
+        }
     }
 }
