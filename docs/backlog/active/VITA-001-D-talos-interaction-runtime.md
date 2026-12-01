@@ -75,3 +75,7 @@ Minimum validation: host runtime compile/run proof + PTY/console integration tes
 ## OS settings research (2026-11-18)
 
 [VITA-001-D1](VITA-001-D1-os-interface-research.md) records the requested full interaction/configuration study. [Proposal](../../proposals/OS-INTERACTION-AND-SETTINGS-RESEARCH.md) recommends deterministic offline settings alongside Talos conversation through the same governed capabilities; it is not an approved implementation baseline.
+
+## I012 — registry SDK upgrade (2026-12-01)
+
+[Issue #43](https://github.com/wjhuang88/vita/issues/43) and [I012](../../iterations/I012-talos-registry-upgrade.md) track the maintainer-authorized migration from the Git pin to published Talos 0.11.2 crates. The SDK facade, explicit read-only system tool and no CLI/TUI contract are unchanged. Registry provenance, host/guest regression and independent review remain acceptance gates.

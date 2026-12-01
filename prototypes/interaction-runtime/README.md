@@ -2,7 +2,7 @@
 
 This prototype proves one narrow requirement: Vita can host the Talos turn loop through the supported `talos-runtime` SDK without invoking `talos-cli` or `talos-tui`.
 
-It pins Talos to `261602242e49e6f921f5d3e4eac96eebbe92f8b3` and performs a deterministic, network-free turn:
+The current dependency candidate pins published crates.io `talos-runtime =0.11.2` (with optional `talos-provider` and `talos-config` at the same release) under [I012](../../docs/iterations/I012-talos-registry-upgrade.md). The historical I001 Git revision was `261602242e49e6f921f5d3e4eac96eebbe92f8b3`; historical CI below predates the migration. The prototype performs a deterministic, network-free turn:
 
 1. construct `RuntimeBuilder`;
 2. register a Vita-owned `system_summary` `AgentTool`;

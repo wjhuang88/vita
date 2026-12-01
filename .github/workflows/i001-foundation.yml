@@ -8,6 +8,7 @@ on:
       - "crates/vita-system-facts/**"
       - "prototypes/boot/**"
       - "scripts/ci/validate_i001_boot.sh"
+      - "scripts/ci/verify_talos_registry.py"
       - "docs/reference/TALOS-INTEGRATION.md"
       - "docs/reference/BOOT-STRATEGY-RESEARCH.md"
       - "docs/backlog/active/VITA-001-D-talos-interaction-runtime.md"
@@ -28,11 +29,35 @@ jobs:
 
   talos-runtime-prototype:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Install pinned Rust toolchain
         run: rustup toolchain install 1.99.0 --profile minimal
+      - name: Resolve registry-only Talos dependencies and retain lock evidence
+        run: |
+          mkdir -p i012-talos-logs
+          cargo +1.99.0 metadata --manifest-path prototypes/interaction-runtime/Cargo.toml --features model-test --format-version 1 > i012-talos-logs/metadata.json
+          python3 scripts/ci/verify_talos_registry.py i012-talos-logs/metadata.json
+          cp prototypes/interaction-runtime/Cargo.lock i012-talos-logs/Cargo.lock
+      - name: Validate optional model-test config and provider with no credentials
+        run: |
+          cargo +1.99.0 test --locked --manifest-path prototypes/interaction-runtime/Cargo.toml --features model-test
+          python3 scripts/dev/test_model_projection.py
+      - name: Compile optional model-test for musl (no live network model)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq musl-tools cmake clang pkg-config build-essential
+          rustup target add --toolchain 1.99.0 x86_64-unknown-linux-musl
+          CC_x86_64_unknown_linux_musl=musl-gcc cargo +1.99.0 build --locked --manifest-path prototypes/interaction-runtime/Cargo.toml --features model-test --release --target x86_64-unknown-linux-musl
+          file prototypes/interaction-runtime/target/x86_64-unknown-linux-musl/release/vita-interaction-prototype
+      - name: Preserve resolved Cargo dependency evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: i012-talos-registry-provenance
+          path: i012-talos-logs/
+          if-no-files-found: warn
       - name: Test Rust-native Vita system facts
         run: cargo +1.99.0 test --manifest-path crates/vita-system-facts/Cargo.toml
       - name: Test Vita console parser and event rendering
