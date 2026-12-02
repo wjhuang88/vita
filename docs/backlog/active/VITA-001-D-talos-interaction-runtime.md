@@ -78,4 +78,4 @@ Minimum validation: host runtime compile/run proof + PTY/console integration tes
 
 ## I012 — registry SDK upgrade (2026-12-01)
 
-[Issue #43](https://github.com/wjhuang88/vita/issues/43) and [I012](../../iterations/I012-talos-registry-upgrade.md) track the maintainer-authorized migration from the Git pin to published Talos 0.11.2 crates. The SDK facade, explicit read-only system tool and no CLI/TUI contract are unchanged. Registry provenance, host/guest regression and independent review remain acceptance gates.
+[Issue #43](https://github.com/wjhuang88/vita/issues/43) and [I012](../../iterations/I012-talos-registry-upgrade.md) track the maintainer-authorized migration from the Git pin to published Talos 0.11.2 crates. The SDK facade, explicit read-only system tool and no CLI/TUI contract are unchanged. Registry provenance, host/guest regression and independent review passed on exact final HEAD `300a8b67f4154e2f880c588f85316753eedc51cc`; [PR #44](https://github.com/wjhuang88/vita/pull/44) merged 2026-12-02. I012 is Complete for the SDK migration only; this Story remains Active.

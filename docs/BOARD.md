@@ -16,4 +16,4 @@
 
 | [VITA-002 #29](https://github.com/wjhuang88/vita/issues/29) | Next / Refinement | `backlog/active/VITA-002-os-interaction-settings.md` | A/C/F Ready; B/D/E/G/H/I/J depend on earlier validation; no iteration started |
 
-| [I012 #43](https://github.com/wjhuang88/vita/issues/43) | Active / Review candidate | `iterations/I012-talos-registry-upgrade.md` | Exact crates.io 0.11.2 SDK/provider/config, registry provenance + host/model-test/musl + existing firmware regressions and independent review; I010 residuals remain open |
+| [I012 #43](https://github.com/wjhuang88/vita/issues/43) | Complete (SDK migration) | `iterations/I012-talos-registry-upgrade.md` | PR #44 merged; exact-head 20/20 CI, registry lock, independent review; VITA-001-D/E and I010 residuals remain open |

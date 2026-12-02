@@ -50,6 +50,6 @@ Completed or superseded item detail lives in `archive/`; this file remains the p
 | --- | --- | --- | --- | --- | --- |
 | [VITA-002 / #29](https://github.com/wjhuang88/vita/issues/29) | P0 | Epic | Native Agent TUI and offline model/OS settings | [Epic and child index](active/VITA-002-os-interaction-settings.md); each child names mandatory contracts/ADRs | Refinement; A/C/F Ready, other children await dependencies |
 
-### Active maintenance slice
+### Completed maintenance slice
 
-- [#43 / I012](../iterations/I012-talos-registry-upgrade.md): exact published Talos 0.11.2 SDK/provider/config migration (VITA-001-D/E), independent from #40 and boot/layout tasks. Registry and regression acceptance pending.
+- [#43 / I012](../iterations/I012-talos-registry-upgrade.md): exact published Talos 0.11.2 SDK/provider/config migration (VITA-001-D/E), independent from #40 and boot/layout tasks. Complete (2026-12-02): [PR #44](https://github.com/wjhuang88/vita/pull/44) merged after 20/20 final-head checks and independent technical review. VITA-001-D/E remain Active; I010 transport and UEFI online residuals remain open.
