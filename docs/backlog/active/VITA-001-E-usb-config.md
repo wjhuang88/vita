@@ -35,4 +35,4 @@ Open security gate: [provider transport policy](VITA-001-E-transport-policy.md).
 
 ## I012 — registry provider/config upgrade (2026-12-01)
 
-[Issue #43](https://github.com/wjhuang88/vita/issues/43) upgrades the optional model-test provider/config dependencies along with the SDK. No new model or credential behavior is authorized. The I010 UEFI online and endpoint confinement residuals stay open pending separately demonstrated evidence, irrespective of successful compilation.
+[Issue #43](https://github.com/wjhuang88/vita/issues/43) completed the upgrade of the optional model-test provider/config dependencies along with the SDK in [PR #44](https://github.com/wjhuang88/vita/pull/44) (merged 2026-12-02; exact-head CI 20/20, independent review recommended approval). VITA-001-E remains Active; see [I012 evidence](../../iterations/I012-talos-registry-upgrade.md). No new model or credential behavior is authorized. The I010 UEFI online and endpoint confinement residuals stay open pending separately demonstrated evidence, irrespective of successful compilation.
