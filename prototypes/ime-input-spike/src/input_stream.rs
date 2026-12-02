@@ -235,6 +235,19 @@ impl Decoder {
         };
     }
 
+    fn recover_utf8(&mut self, out: &mut Vec<Decoded>) {
+        // An invalid scalar can contain a raw C1 introducer. Restore its
+        // framing before dispatching the next byte from the stream.
+        let pending = std::mem::take(&mut self.utf8);
+        if let Some(i) = pending
+            .iter()
+            .position(|b| matches!(b, 0x8f | 0x90 | 0x98 | 0x9b | 0x9d..=0x9f))
+        {
+            self.c1(pending[i]);
+            out.extend(self.feed(&pending[i + 1..]));
+        }
+    }
+
     fn text(&mut self, byte: u8, out: &mut Vec<Decoded>) {
         if !self.utf8.is_empty() {
             if (0x80..=0xbf).contains(&byte) {
@@ -250,14 +263,17 @@ impl Decoder {
                         }
                     }
                     Err(err) if err.error_len().is_some() || self.utf8.len() >= 4 => {
-                        self.utf8.clear();
+                        self.recover_utf8(out);
                     }
                     Err(_) => {}
                 }
                 return;
             }
-            // Malformed prefix must not consume the next valid key.
-            self.utf8.clear();
+            self.recover_utf8(out);
+            if self.state != State::Ground {
+                out.extend(self.feed(&[byte]));
+                return;
+            }
         }
         let key = match byte {
             ESC => {
