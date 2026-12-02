@@ -47,3 +47,7 @@ The session does not connect to an LLM, write disks, expose a root shell, boot a
 ## I010 opt-in real-model VM trial
 
 The `model-test` feature adds `--console-model`, reading only the private runtime projection at `/run/vita-model/config.json`. See [trial instructions](../../scripts/dev/README.md). Default `--console-fixture` remains offline. This is not production credential/config support.
+
+## I012 reproducible registry builds
+
+The committed `Cargo.lock` is the actual resolved I012 CI artifact, not a manually assembled lock. Use `cargo +1.99.0 run --locked` (or `test --locked`, `build --locked`) in this prototype. Update all three exact Talos dependency versions and regenerate/validate the lock deliberately on the next SDK upgrade. CI enforces registry source, unified Talos version and locked resolution.

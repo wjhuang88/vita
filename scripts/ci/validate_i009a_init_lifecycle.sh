@@ -39,7 +39,7 @@ export CC_x86_64_unknown_linux_musl=musl-gcc
 cargo +1.99.0 build --manifest-path "$ROOT_DIR/prototypes/vita-init/Cargo.toml" \
   --release --target x86_64-unknown-linux-musl
 cargo +1.99.0 test --manifest-path "$ROOT_DIR/prototypes/vita-init/Cargo.toml"
-cargo +1.99.0 build --manifest-path "$ROOT_DIR/prototypes/interaction-runtime/Cargo.toml" \
+cargo +1.99.0 build --locked --manifest-path "$ROOT_DIR/prototypes/interaction-runtime/Cargo.toml" \
   --release --target x86_64-unknown-linux-musl
 
 INIT="$ROOT_DIR/prototypes/vita-init/target/x86_64-unknown-linux-musl/release/vita-init"

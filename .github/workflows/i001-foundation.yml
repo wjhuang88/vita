@@ -37,7 +37,7 @@ jobs:
       - name: Resolve registry-only Talos dependencies and retain lock evidence
         run: |
           mkdir -p i012-talos-logs
-          cargo +1.99.0 metadata --manifest-path prototypes/interaction-runtime/Cargo.toml --features model-test --format-version 1 > i012-talos-logs/metadata.json
+          cargo +1.99.0 metadata --locked --manifest-path prototypes/interaction-runtime/Cargo.toml --features model-test --format-version 1 > i012-talos-logs/metadata.json
           python3 scripts/ci/verify_talos_registry.py i012-talos-logs/metadata.json
           cp prototypes/interaction-runtime/Cargo.lock i012-talos-logs/Cargo.lock
       - name: Validate optional model-test config and provider with no credentials
@@ -61,14 +61,14 @@ jobs:
       - name: Test Rust-native Vita system facts
         run: cargo +1.99.0 test --manifest-path crates/vita-system-facts/Cargo.toml
       - name: Test Vita console parser and event rendering
-        run: cargo +1.99.0 test --manifest-path prototypes/interaction-runtime/Cargo.toml
+        run: cargo +1.99.0 test --locked --manifest-path prototypes/interaction-runtime/Cargo.toml
       - name: Run Vita Talos embedding prototype
         working-directory: prototypes/interaction-runtime
-        run: cargo +1.99.0 run
+        run: cargo +1.99.0 run --locked
       - name: Exercise multi-turn console and provider error recovery
         working-directory: prototypes/interaction-runtime
         run: |
-          printf 'inspect\ndemo:error\ninspect again\n:quit\n' | cargo +1.99.0 run -- --console-fixture | tee /tmp/vita-console.log
+          printf 'inspect\ndemo:error\ninspect again\n:quit\n' | cargo +1.99.0 run --locked -- --console-fixture | tee /tmp/vita-console.log
           grep -Fq 'VITA_CONSOLE_EXIT_OK' /tmp/vita-console.log
           test "$(grep -Fc '[turn:ok]' /tmp/vita-console.log)" -eq 2
           grep -Fq '[turn:error]' /tmp/vita-console.log
@@ -76,7 +76,7 @@ jobs:
       - name: Test active-turn cancellation and next-turn recovery
         working-directory: prototypes/interaction-runtime
         run: |
-          { printf 'demo:slow\n'; sleep 2; printf ':cancel\ninspect\n:quit\n'; } | timeout 45s cargo +1.99.0 run -- --console-fixture | tee /tmp/vita-cancel.log
+          { printf 'demo:slow\n'; sleep 2; printf ':cancel\ninspect\n:quit\n'; } | timeout 45s cargo +1.99.0 run --locked -- --console-fixture | tee /tmp/vita-cancel.log
           grep -Fq '[interrupt requested]' /tmp/vita-cancel.log
           grep -Fq '[turn:cancelled]' /tmp/vita-cancel.log
           grep -Fq '[turn:ok]' /tmp/vita-cancel.log

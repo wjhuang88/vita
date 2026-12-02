@@ -114,3 +114,5 @@ Still to validate in Vita:
 - final provider/config construction contract.
 
 The repository contains `prototypes/interaction-runtime/` as the first compile/run proof. I001 CI provides reproducible host-level SDK integration evidence; the runnable Live OS session remains future work.
+
+I012 records the committed registry-generated `prototypes/interaction-runtime/Cargo.lock` and enforces `--locked` for SDK host/guest CI builds. See [I012 lock provenance](../iterations/I012-talos-registry-upgrade.md). This applies to the interaction-runtime Cargo root, not a new workspace-wide policy.

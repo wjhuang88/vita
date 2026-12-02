@@ -67,7 +67,7 @@ export CC_x86_64_unknown_linux_musl=musl-gcc
 cargo +1.99.0 build --manifest-path "$ROOT_DIR/prototypes/guest-session-init/Cargo.toml" \
   --release --target x86_64-unknown-linux-musl \
   --features experimental-root-recovery
-cargo +1.99.0 build --manifest-path "$ROOT_DIR/prototypes/interaction-runtime/Cargo.toml" \
+cargo +1.99.0 build --locked --manifest-path "$ROOT_DIR/prototypes/interaction-runtime/Cargo.toml" \
   --release --target x86_64-unknown-linux-musl
 
 INIT="$ROOT_DIR/prototypes/guest-session-init/target/x86_64-unknown-linux-musl/release/vita-guest-session-init"
