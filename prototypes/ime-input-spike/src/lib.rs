@@ -51,6 +51,11 @@ pub struct View {
     pub pages: usize,
 }
 
+enum CommitError {
+    Missing,
+    Capacity,
+}
+
 pub struct Editor<'e> {
     session: Session<'e>,
     mode: Mode,
@@ -166,27 +171,42 @@ impl<'e> Editor<'e> {
         true
     }
 
-    fn flush_raw_preedit(&mut self) {
-        let raw = self.session.input().to_owned();
+    fn fits(&self, bytes: usize, reserved: usize) -> bool {
+        bytes + reserved <= MAX_TEXT_BYTES - self.text.len()
+    }
+
+    fn flush_raw_preedit(&mut self, reserved: usize) -> Result<(), CommitError> {
+        let raw = self.session.input();
+        if !self.fits(raw.len(), reserved) {
+            return Err(CommitError::Capacity);
+        }
+        let raw = raw.to_owned();
+        self.insert(&raw);
         self.session.reset();
         self.page = 0;
-        self.insert(&raw);
+        Ok(())
     }
 
-    fn commit_candidate(&mut self, idx: usize) -> bool {
-        let chosen = self.session.commit(idx);
-        if let Some(chosen) = chosen {
-            self.page = 0;
-            self.insert(&chosen);
-            true
-        } else {
-            false
+    fn commit_candidate(&mut self, idx: usize, reserved: usize) -> Result<(), CommitError> {
+        let bytes = self
+            .session
+            .candidates()
+            .get(idx)
+            .ok_or(CommitError::Missing)?
+            .len();
+        if !self.fits(bytes, reserved) {
+            return Err(CommitError::Capacity);
         }
+        let chosen = self.session.commit(idx).ok_or(CommitError::Missing)?;
+        self.insert(&chosen);
+        self.page = 0;
+        Ok(())
     }
 
-    fn commit_first_or_raw(&mut self) {
-        if !self.commit_candidate(self.page * PAGE_SIZE) {
-            self.flush_raw_preedit();
+    fn commit_first_or_raw(&mut self, reserved: usize) -> Result<(), CommitError> {
+        match self.commit_candidate(self.page * PAGE_SIZE, reserved) {
+            Err(CommitError::Missing) => self.flush_raw_preedit(reserved),
+            result => result,
         }
     }
 
@@ -195,8 +215,8 @@ impl<'e> Editor<'e> {
         match key {
             Input::ToggleMode => {
                 // Never implicitly accept an IME selection on mode change.
-                if active {
-                    self.flush_raw_preedit();
+                if active && self.flush_raw_preedit(0).is_err() {
+                    return Outcome::Ignored;
                 }
                 self.mode = match self.mode {
                     Mode::Chinese => Mode::English,
@@ -206,9 +226,6 @@ impl<'e> Editor<'e> {
             Input::Paste(value) => {
                 // The terminal's IME already committed Unicode; do not
                 // feed it into our Pinyin engine a second time.
-                if active {
-                    self.flush_raw_preedit();
-                }
                 let pasted: String = value
                     .chars()
                     .take(MAX_PASTE_CHARS)
@@ -219,7 +236,11 @@ impl<'e> Editor<'e> {
                             c
                         }
                     })
+                    .filter(|c| !c.is_control() && !is_bidi_control(*c))
                     .collect();
+                if active && self.flush_raw_preedit(pasted.len()).is_err() {
+                    return Outcome::Ignored;
+                }
                 self.insert(&pasted);
             }
             Input::Escape => {
@@ -268,7 +289,9 @@ impl<'e> Editor<'e> {
             Input::Space => {
                 if active {
                     // Space chooses first candidate, but must not submit line.
-                    self.commit_first_or_raw();
+                    if self.commit_first_or_raw(0).is_err() {
+                        return Outcome::Ignored;
+                    }
                 } else {
                     self.insert(" ");
                 }
@@ -276,9 +299,7 @@ impl<'e> Editor<'e> {
             Input::Enter => {
                 // No regular Enter can submit: PTYs without key-release events
                 // cannot distinguish repeat of candidate confirmation.
-                if active {
-                    self.commit_first_or_raw();
-                } else {
+                if !active || self.commit_first_or_raw(0).is_err() {
                     return Outcome::Ignored;
                 }
             }
@@ -299,12 +320,12 @@ impl<'e> Editor<'e> {
                     }
                 } else if active && ('1'..='5').contains(&c) {
                     let idx = self.page * PAGE_SIZE + (c as usize - '1' as usize);
-                    if !self.commit_candidate(idx) {
+                    if self.commit_candidate(idx, 0).is_err() {
                         return Outcome::Ignored;
                     }
                 } else {
-                    if active {
-                        self.commit_first_or_raw();
+                    if active && self.commit_first_or_raw(c.len_utf8()).is_err() {
+                        return Outcome::Ignored;
                     }
                     let mut text = String::new();
                     text.push(c);
