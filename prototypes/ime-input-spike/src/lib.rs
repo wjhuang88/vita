@@ -62,6 +62,7 @@ pub struct Editor<'e> {
     text: String,
     /// Unicode grapheme-cluster index, not bytes or terminal cells.
     cursor: usize,
+    insertion_byte: Option<usize>,
     page: usize,
 }
 
@@ -72,6 +73,7 @@ impl<'e> Editor<'e> {
             mode: Mode::Chinese,
             text: String::new(),
             cursor: 0,
+            insertion_byte: None,
             page: 0,
         }
     }
@@ -136,9 +138,13 @@ impl<'e> Editor<'e> {
             }
             clean.push(c);
         }
-        let at = self.byte_at_cursor();
+        if clean.is_empty() {
+            return;
+        }
+        let at = self.insertion_byte.unwrap_or_else(|| self.byte_at_cursor());
         self.text.insert_str(at, &clean);
         let byte_after = at + clean.len();
+        self.insertion_byte = Some(byte_after);
         self.cursor = self.text[..byte_after].graphemes(true).count();
     }
 
@@ -152,6 +158,7 @@ impl<'e> Editor<'e> {
             .nth(self.cursor - 1)
             .map_or(0, |(pos, _)| pos);
         let to = self.byte_at_cursor();
+        self.insertion_byte = None;
         self.text.replace_range(from..to, "");
         self.cursor -= 1;
         true
@@ -167,6 +174,7 @@ impl<'e> Editor<'e> {
             .grapheme_indices(true)
             .nth(self.cursor + 1)
             .map_or(self.text.len(), |(pos, _)| pos);
+        self.insertion_byte = None;
         self.text.replace_range(from..to, "");
         true
     }
@@ -267,12 +275,14 @@ impl<'e> Editor<'e> {
                 if active || self.cursor == 0 {
                     return Outcome::Ignored;
                 }
+                self.insertion_byte = None;
                 self.cursor -= 1;
             }
             Input::Right => {
                 if active || self.cursor >= self.text.graphemes(true).count() {
                     return Outcome::Ignored;
                 }
+                self.insertion_byte = None;
                 self.cursor += 1;
             }
             Input::NextPage | Input::PreviousPage => {
@@ -307,6 +317,7 @@ impl<'e> Editor<'e> {
                 if active || self.text.is_empty() {
                     return Outcome::Ignored;
                 }
+                self.insertion_byte = None;
                 self.cursor = 0;
                 return Outcome::Submitted(std::mem::take(&mut self.text));
             }
@@ -351,6 +362,19 @@ mod tests {
         for c in word.chars() {
             assert_eq!(e.handle(Input::Char(c)), Outcome::Updated);
         }
+    }
+
+    #[test]
+    fn scalar_insertions_before_a_flag_keep_their_order() {
+        let engine = PinyinEngine::new();
+        let mut e = Editor::new(&engine);
+        type_keys(&mut e, "🇦🇧");
+        e.handle(Input::Left);
+        type_keys(&mut e, "🇨🇩");
+        assert_eq!(e.text(), "🇨🇩🇦🇧");
+        assert_eq!(e.view().cursor_prefix, "🇨🇩");
+        e.handle(Input::Backspace);
+        assert_eq!(e.text(), "🇦🇧");
     }
 
     #[test]
