@@ -141,7 +141,17 @@ impl<'e> Editor<'e> {
         if clean.is_empty() {
             return;
         }
-        let at = self.insertion_byte.unwrap_or_else(|| self.byte_at_cursor());
+        let visible = self.byte_at_cursor();
+        let mut at = visible;
+        if let Some(anchor) = self.insertion_byte.filter(|pos| *pos < visible) {
+            // Continue inside the displayed cluster only when the incoming
+            // scalar actually extends the preceding grapheme.
+            let mut probe = self.text[..anchor].to_owned();
+            probe.push(clean.chars().next().expect("nonempty insertion"));
+            if !probe.grapheme_indices(true).any(|(pos, _)| pos == anchor) {
+                at = anchor;
+            }
+        }
         self.text.insert_str(at, &clean);
         let byte_after = at + clean.len();
         self.insertion_byte = Some(byte_after);
@@ -219,6 +229,9 @@ impl<'e> Editor<'e> {
     }
 
     pub fn handle(&mut self, key: Input) -> Outcome {
+        if !matches!(key, Input::Char(_)) {
+            self.insertion_byte = None;
+        }
         let active = !self.session.input().is_empty();
         match key {
             Input::ToggleMode => {
@@ -375,6 +388,32 @@ mod tests {
         assert_eq!(e.view().cursor_prefix, "🇨🇩");
         e.handle(Input::Backspace);
         assert_eq!(e.text(), "🇦🇧");
+    }
+
+    #[test]
+    fn punctuation_uses_visible_caret_after_partial_flag() {
+        let engine = PinyinEngine::new();
+        let mut e = Editor::new(&engine);
+        type_keys(&mut e, "🇦🇧");
+        e.handle(Input::Left);
+        type_keys(&mut e, "🇨!");
+        assert_eq!(e.text(), "🇨🇦!🇧");
+    }
+
+    #[test]
+    fn navigation_at_end_finishes_scalar_sequence() {
+        let engine = PinyinEngine::new();
+        for key in [Input::Right, Input::Delete] {
+            let mut e = Editor::new(&engine);
+            type_keys(&mut e, "💻");
+            e.handle(Input::Left);
+            type_keys(&mut e, "👩‍");
+            assert_eq!(e.view().cursor_prefix, "👩‍💻");
+            e.handle(key);
+            assert!(e.insertion_byte.is_none());
+            type_keys(&mut e, "!");
+            assert_eq!(e.text(), "👩‍💻!");
+        }
     }
 
     #[test]
