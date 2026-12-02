@@ -2,7 +2,7 @@
 
 This prototype proves one narrow requirement: Vita can host the Talos turn loop through the supported `talos-runtime` SDK without invoking `talos-cli` or `talos-tui`.
 
-It pins Talos to `261602242e49e6f921f5d3e4eac96eebbe92f8b3` and performs a deterministic, network-free turn:
+The current dependency candidate pins published crates.io `talos-runtime =0.11.2` (with optional `talos-provider` and `talos-config` at the same release) under [I012](../../docs/iterations/I012-talos-registry-upgrade.md). The historical I001 Git revision was `261602242e49e6f921f5d3e4eac96eebbe92f8b3`; historical CI below predates the migration. The prototype performs a deterministic, network-free turn:
 
 1. construct `RuntimeBuilder`;
 2. register a Vita-owned `system_summary` `AgentTool`;
@@ -47,3 +47,7 @@ The session does not connect to an LLM, write disks, expose a root shell, boot a
 ## I010 opt-in real-model VM trial
 
 The `model-test` feature adds `--console-model`, reading only the private runtime projection at `/run/vita-model/config.json`. See [trial instructions](../../scripts/dev/README.md). Default `--console-fixture` remains offline. This is not production credential/config support.
+
+## I012 reproducible registry builds
+
+The committed `Cargo.lock` is the actual resolved I012 CI artifact, not a manually assembled lock. Use `cargo +1.99.0 run --locked` (or `test --locked`, `build --locked`) in this prototype. Update all three exact Talos dependency versions and regenerate/validate the lock deliberately on the next SDK upgrade. CI enforces registry source, unified Talos version and locked resolution.

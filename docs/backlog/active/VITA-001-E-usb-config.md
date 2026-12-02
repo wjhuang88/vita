@@ -32,3 +32,7 @@ Active bounded precursor: [I010](../../iterations/I010-vm-model-tryout.md). User
 Open security gate: [provider transport policy](VITA-001-E-transport-policy.md).
 
 2026-11-18 checkpoint: I010 BIOS real-model native tool trial usable; UEFI online calls returned generic errors (cause unknown), and upstream redirect-policy security gate remains open. See I010 evidence and residual work; product Story stays Active.
+
+## I012 — registry provider/config upgrade (2026-12-01)
+
+[Issue #43](https://github.com/wjhuang88/vita/issues/43) upgrades the optional model-test provider/config dependencies along with the SDK. No new model or credential behavior is authorized. The I010 UEFI online and endpoint confinement residuals stay open pending separately demonstrated evidence, irrespective of successful compilation.

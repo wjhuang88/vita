@@ -134,7 +134,7 @@ export CC_x86_64_unknown_linux_musl=musl-gcc
 cargo +1.99.0 build --manifest-path "$ROOT/prototypes/vita-init/Cargo.toml" "${model_features[@]}" \
   --release --target x86_64-unknown-linux-musl
 cargo +1.99.0 test --manifest-path "$ROOT/prototypes/vita-init/Cargo.toml" "${model_features[@]}"
-cargo +1.99.0 build --manifest-path "$ROOT/prototypes/interaction-runtime/Cargo.toml" "${model_features[@]}" \
+cargo +1.99.0 build --locked --manifest-path "$ROOT/prototypes/interaction-runtime/Cargo.toml" "${model_features[@]}" \
   --release --target x86_64-unknown-linux-musl
 INIT="$ROOT/prototypes/vita-init/target/x86_64-unknown-linux-musl/release/vita-init"
 TALOS="$ROOT/prototypes/interaction-runtime/target/x86_64-unknown-linux-musl/release/vita-interaction-prototype"
