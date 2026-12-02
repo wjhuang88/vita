@@ -34,7 +34,7 @@ Primary Talos evidence:
 
 ## Vita composition decision
 
-Vita should initially depend on the supported `talos-runtime` facade, pinned to an exact tested Talos revision during pre-1.0 development.
+Vita consumes the supported `talos-runtime` facade. Per maintainer direction on 2026-12-01, prefer exact published crates.io releases over Git revision dependencies; use the same release for direct optional provider/config crates. [I012 / #43](../iterations/I012-talos-registry-upgrade.md) proposes `=0.11.2` and verifies actual registry resolution, SDK and guest behavior before acceptance. The dated snapshot above remains historical evidence, not the new dependency baseline.
 
 Do not make Vita depend on:
 - `talos-cli` as the interaction implementation;
@@ -114,3 +114,5 @@ Still to validate in Vita:
 - final provider/config construction contract.
 
 The repository contains `prototypes/interaction-runtime/` as the first compile/run proof. I001 CI provides reproducible host-level SDK integration evidence; the runnable Live OS session remains future work.
+
+I012 records the committed registry-generated `prototypes/interaction-runtime/Cargo.lock` and enforces `--locked` for SDK host/guest CI builds. See [I012 lock provenance](../iterations/I012-talos-registry-upgrade.md). This applies to the interaction-runtime Cargo root, not a new workspace-wide policy.

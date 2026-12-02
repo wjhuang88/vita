@@ -333,6 +333,42 @@ mod tests {
     }
 
     #[test]
+    fn bounded_composition_is_atomic() {
+        let engine = PinyinEngine::new();
+        for (room, key) in [
+            (3, Input::Enter),
+            (0, Input::Space),
+            (2, Input::Char('1')),
+            (6, Input::Char('.')),
+            (7, Input::ToggleMode),
+            (3, Input::Paste("x".into())),
+        ] {
+            let mut e = Editor::new(&engine);
+            e.text = "a".repeat(MAX_TEXT_BYTES - room);
+            e.cursor = 1;
+            type_keys(&mut e, "zhongguo");
+            let before = e.view();
+            assert_eq!(e.handle(key), Outcome::Ignored);
+            let after = e.view();
+            assert_eq!(before.text, after.text);
+            assert_eq!(before.cursor_prefix, after.cursor_prefix);
+            assert_eq!(before.composing, after.composing);
+            assert_eq!(before.mode, after.mode);
+            assert_eq!(before.page, after.page);
+            assert_eq!(before.candidates, after.candidates);
+        }
+
+        let mut e = Editor::new(&engine);
+        e.text = "a".repeat(MAX_TEXT_BYTES - "中国".len());
+        e.cursor = 1;
+        type_keys(&mut e, "zhongguo");
+        assert_eq!(e.handle(Input::Enter), Outcome::Updated);
+        assert_eq!(e.text().len(), MAX_TEXT_BYTES);
+        assert_eq!(e.view().cursor_prefix, "a中国");
+        assert!(e.composing().is_empty());
+    }
+
+    #[test]
     fn pinyin_commits_separately_from_agent_submit() {
         let engine = PinyinEngine::new();
         let mut e = Editor::new(&engine);
