@@ -87,6 +87,14 @@ impl Decoder {
                 // Nothing following an exit in the same chunk is actionable.
                 break;
             }
+            if matches!(
+                self.state,
+                State::Escape | State::EscapeIntermediate | State::Csi | State::Ss3
+            ) && matches!(byte, 0x90 | 0x98 | 0x9b | 0x9d..=0x9f)
+            {
+                self.c1(byte);
+                continue;
+            }
             match self.state {
                 State::Ground => self.text(byte, &mut out),
                 State::Escape => self.after_escape(byte, &mut out),
@@ -405,6 +413,26 @@ mod tests {
         assert!(d.feed(b"\x9b200~!\x04\x1b[201~").is_empty());
         assert!(d.feed(b"\xc2\x9dpayload\x04\x1b\\").is_empty());
         assert_eq!(d.feed(b"x"), key(Input::Char('x')));
+    }
+
+    #[test]
+    fn paste_frame_survives_interrupted_prefixes() {
+        for prefix in [
+            b"\xe1".as_slice(),
+            b"\xe0",
+            b"\x1b",
+            b"\x1b[",
+            b"\x1bO",
+            b"\x1b(",
+        ] {
+            let mut d = Decoder::new();
+            assert!(d.feed(prefix).is_empty());
+            assert!(d.feed(b"\x9b").is_empty());
+            assert!(d.feed(b"200~").is_empty());
+            assert_eq!(d.state, State::Paste);
+            assert!(d.feed(PASTE_END).is_empty());
+            assert_eq!(d.state, State::Ground);
+        }
     }
 
     #[test]
