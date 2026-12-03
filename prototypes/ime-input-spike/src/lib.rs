@@ -229,6 +229,9 @@ impl<'e> Editor<'e> {
     }
 
     pub fn handle(&mut self, key: Input) -> Outcome {
+        if matches!(key, Input::Char(c) if c.is_control() || is_bidi_control(c)) {
+            return Outcome::Ignored;
+        }
         if !matches!(key, Input::Char(_)) {
             self.insertion_byte = None;
         }
@@ -414,6 +417,16 @@ mod tests {
             type_keys(&mut e, "!");
             assert_eq!(e.text(), "👩‍💻!");
         }
+    }
+
+    #[test]
+    fn discarded_controls_preserve_composition() {
+        let engine = PinyinEngine::new();
+        let mut e = Editor::new(&engine);
+        type_keys(&mut e, "zhong");
+        assert_eq!(e.handle(Input::Char('\u{202e}')), Outcome::Ignored);
+        assert_eq!(e.composing(), "zhong");
+        assert!(e.text().is_empty());
     }
 
     #[test]
