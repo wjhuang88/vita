@@ -1,7 +1,7 @@
 # VITA-002-K — 无桌面中文输入：纯 Rust 拼音 + CJK 控制终端
 
 Type: Spike / staged engineering feasibility. Priority: P0.
-Status: **Active Stage 1; Stage 2/3 pending**.
+Status: **Stage 1 complete; Stage 2/3 pending**.
 Owner: [#40](https://github.com/wjhuang88/vita/issues/40);
 parent: [VITA-002](VITA-002-os-interaction-settings.md);
 related general terminal capability [VITA-002-A #30](VITA-002-A-terminal-spike.md).
@@ -20,7 +20,7 @@ never launch Talos CLI inside bash as the primary product.
 
 ### Delivery and dependency gates
 
-1. **Stage 1, executable PTY proof (in progress).** Small independent
+1. **Stage 1, executable PTY proof (complete).** Small independent
    Rust inputx-pinyin 1.4.0/rust 1.99 implementation; mode/preedit/
    candidates/selection/paging/backspace, direct host-IME Unicode not
    double-converted, bounded buffers, **Ctrl+D/F4 submit only** (Enter
@@ -51,7 +51,7 @@ never launch Talos CLI inside bash as the primary product.
 
 ## Acceptance checklist
 
-- [ ] Stage 1 code + exact-head unit/PTY/musl checks pass.
+- [x] Stage 1 code + exact-head unit/PTY/musl checks pass.
 - [ ] Independent AI review of the exact code head and all actionable
   feedback resolved; no author self-review approval.
 - [ ] Stage 2 both firmware guests display actual Unicode CJK locally
@@ -72,3 +72,7 @@ Progress and resumed-task checkpoint: [#40](https://github.com/wjhuang88/vita/is
 and [I011](../../iterations/I011-chinese-ime-tui-spike.md).
 
 Third review checkpoint (2026-11-30): eight new findings on `22a095fc` require the revised persistent-framing decoder and delayed PTY regressions in PR #41. Stage 1 remains Active until exact-head checks and independent re-review close. No timeout-based release of control payloads, and no claim of general-purpose VT or authenticated user input.
+
+## Stage 1 disposition (2026-12-03)
+
+Stage 1 accepted at `5f93ee945644e4fa21147f25add933699810697f` in [CI 47027491053](https://github.com/wjhuang88/vita/actions/runs/47027491053). Independent Copilot review recommended approval with zero open findings. [PR #41](https://github.com/wjhuang88/vita/pull/41) merged as `25da9f68a3c4522ce59f2b5f8e661c25c25b971c`. Stage 2 graphical guest validation is tracked in [#42](https://github.com/wjhuang88/vita/issues/42).
