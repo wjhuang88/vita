@@ -35,7 +35,7 @@ Assumptions: 终端中文/resize、网络恢复后端、持久化安全可满足
 | [VITA-002-H](VITA-002-H-locale-time-settings.md) | 配置时区与键盘并诊断系统时间 | Story | Refinement | VITA-002-E, VITA-002-F | — |
 | [VITA-002-I](VITA-002-I-services-power.md) | 查看服务并安全重启服务或关闭VM | Story | Refinement | VITA-002-E, VITA-002-F | — |
 | [VITA-002-J](VITA-002-J-persistence-discovery.md) | 明确跨机器配置与秘密持久化 | Spike | Refinement | VITA-002-C | — |
-| [VITA-002-K](VITA-002-K-chinese-ime.md) | 纯 Rust 拼音与无桌面本机中文控制台分阶段验证（#40） | Spike | Active Stage 1 | 独立 PTY 原型可启动；最终集成依赖 VITA-002-A/B 与 VM 展示验证 | I011 Stage 1 |
+| [VITA-002-K](VITA-002-K-chinese-ime.md) | 纯 Rust 拼音与无桌面本机中文控制台分阶段验证（#40） | Spike | Stage 1 complete; Stages 2/3 pending | 独立 PTY 原型可启动；最终集成依赖 VITA-002-A/B 与 VM 展示验证 | I011 Stage 1 |
 
 第一步建议 A；C、F也已达到各自Spike/技术验证的准备条件，可后续选择。无并行执行授权，也未创建新迭代。B→D形成首个可配置模型的产品闭环；E→G/H/I逐项接入OS变更。
 D额外受上游transport-policy和I010 UEFI在线问题制约；G/H/I受F与真实后端可用性制约。依赖图无环。不得选择父Epic替代子任务。
