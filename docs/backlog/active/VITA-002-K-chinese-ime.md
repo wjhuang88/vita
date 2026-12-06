@@ -52,7 +52,7 @@ never launch Talos CLI inside bash as the primary product.
 ## Acceptance checklist
 
 - [x] Stage 1 code + exact-head unit/PTY/musl checks pass.
-- [ ] Independent AI review of the exact code head and all actionable
+- [x] Independent AI review of the exact code head and all actionable
   feedback resolved; no author self-review approval.
 - [ ] Stage 2 both firmware guests display actual Unicode CJK locally
   without desktop and safely recover on terminal/IME failure.
