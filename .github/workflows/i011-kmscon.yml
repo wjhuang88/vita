@@ -17,10 +17,11 @@ jobs:
       - run: sh scripts/validate_project_governance.sh .
       - name: Build in disposable Alpine
         run: |
+          image=alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
           mkdir evidence
-          docker pull alpine:3.24
-          docker image inspect alpine:3.24 --format '{{index .RepoDigests 0}}' > evidence/image
-          docker run --rm -v "$PWD/scripts/ci/i011_kmscon.sh:/build.sh:ro" -v "$PWD/evidence:/evidence" alpine:3.24 sh /build.sh
+          docker pull "$image"
+          docker image inspect "$image" --format '{{index .RepoDigests 0}}' > evidence/image
+          docker run --rm -v "$PWD/scripts/ci/i011_kmscon.sh:/build.sh:ro" -v "$PWD/evidence:/evidence" "$image" sh /build.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
