@@ -1,7 +1,7 @@
 # VITA-002-K — 无桌面中文输入：纯 Rust 拼音 + CJK 控制终端
 
 Type: Spike / staged engineering feasibility. Priority: P0.
-Status: **Stage 1 complete; Stage 2/3 pending**.
+Status: **Stage 1 complete; Stage 2 active, Stage 3 pending**.
 Owner: [#40](https://github.com/wjhuang88/vita/issues/40);
 parent: [VITA-002](VITA-002-os-interaction-settings.md);
 related general terminal capability [VITA-002-A #30](VITA-002-A-terminal-spike.md).
@@ -76,3 +76,12 @@ Third review checkpoint (2026-11-30): eight new findings on `22a095fc` require t
 ## Stage 1 disposition (2026-12-03)
 
 Stage 1 accepted at `5f93ee945644e4fa21147f25add933699810697f` in [CI 47027491053](https://github.com/wjhuang88/vita/actions/runs/47027491053). Independent Copilot review recommended approval with zero open findings. [PR #41](https://github.com/wjhuang88/vita/pull/41) merged as `25da9f68a3c4522ce59f2b5f8e661c25c25b971c`. Stage 2 graphical guest validation is tracked in [#42](https://github.com/wjhuang88/vita/issues/42).
+
+## Stage 2 engineering checkpoint (2026-12-13)
+
+[#47](https://github.com/wjhuang88/vita/pull/47) verified a pinned Alpine 3.24 build.
+[#48](https://github.com/wjhuang88/vita/pull/48) verified clean musl runtime linkage and two source glyphs.
+The bundled Unifont backend carries a GNU GPL notice applying to Kmscon
+in this configuration. Retain the [license review gate](https://github.com/wjhuang88/vita/issues/42#issuecomment-7655433552).
+The candidate remains experimental pending graphical Guest keyboard, display,
+recovery, measurements, comparison and ADR. No production selection.
