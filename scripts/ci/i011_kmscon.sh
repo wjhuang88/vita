@@ -133,3 +133,14 @@ done
 test -s /evidence/dynamic
 find usr/share/terminfo -type f > /evidence/terminfo
 test -s /evidence/terminfo
+
+# Only hand off the ELF, its private libraries and terminfo to the clean image.
+tar cf /transfer/runtime.tar usr/libexec/kmscon/kmscon usr/lib/libtsm.so.4 \
+    usr/lib/libtsm.so.4.5.0 usr/lib/kmscon/mod-unifont.so usr/share/terminfo/k/kmscon
+cd /tmp/kmscon-10.0.0
+cp COPYING /evidence/kmscon-COPYING
+font=src/font/font_unifont_data.hex
+sha256sum "$font" > /evidence/unifont.sha256
+for codepoint in 4E2D 56FD; do
+    grep -Ei "^$codepoint:[0-9a-f]{64}$" "$font" >> /evidence/cjk-glyphs
+done
