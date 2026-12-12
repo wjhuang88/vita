@@ -2,7 +2,7 @@
 set -eu
 cd /tmp
 cp /etc/apk/repositories /evidence/repositories
-apk add --no-cache build-base meson ninja pkgconf curl eudev-dev libdrm-dev libseat-dev libxkbcommon-dev zlib-dev
+apk add --no-cache build-base ncurses meson ninja pkgconf curl eudev-dev libdrm-dev libseat-dev libxkbcommon-dev zlib-dev
 apk info -v | sort > /evidence/packages
 cp /lib/apk/db/installed /evidence/apk-installed
 curl -fsSL --retry 3 https://github.com/kmscon/libtsm/archive/refs/tags/v4.5.0.tar.gz -o libtsm.tar.gz
@@ -29,4 +29,13 @@ cd /tmp/stage
 test -x usr/bin/kmscon
 find . -type f -exec sha256sum {} + > /evidence/binaries.sha256
 du -ak . > /evidence/size-kib
-readelf -d usr/bin/kmscon > /evidence/dynamic
+cp usr/bin/kmscon /evidence/launcher.txt
+find usr/libexec/kmscon -type f > /evidence/executables
+while IFS= read -r binary; do
+    if readelf -h "$binary" >/dev/null 2>&1; then
+        readelf -d "$binary" >> /evidence/dynamic
+    fi
+done < /evidence/executables
+test -s /evidence/dynamic
+find usr/share/terminfo -type f > /evidence/terminfo
+test -s /evidence/terminfo
