@@ -1,8 +1,6 @@
 # I011 — Offline Chinese IME and pure TUI feasibility
 
-Status: **Active (2026-11-21)** — Stage 1 code VM-independent PTY and
-musl CI proof passed at pinned candidate head; **independent final-head
-re-review / PR merge OPEN**. Stages 2/3 unstarted.
+Status: **Active — Stage 1 complete; Stages 2/3 pending**.
 Owner: [VITA-002-K](../backlog/active/VITA-002-K-chinese-ime.md) /
 [#40](https://github.com/wjhuang88/vita/issues/40).
 Related but independent: [VITA-002-A #30](https://github.com/wjhuang88/vita/issues/30).
@@ -163,3 +161,7 @@ comments, this iteration log and the runnable
 Copilot review of `22a095fcc24b39dbffc9f6975391163c67b90312` reported eight new actionable findings (despite green CI). The replacement decoder in `cc5d1cabc3f06c2f64a0828513590a05cefd7fff` retains multi-byte escape prefixes, CSI discard and paste quarantine across idle time; nested ESC restarts CSI framing; OSC/DCS/SOS/PM/APC payloads are discarded through terminators, with bounded state. Delete is mapped and malformed UTF-8 no longer consumes the following ASCII key. Lone ESC may announce cancellation but retains its framing prefix; Ctrl+G is the unambiguous cancellation key in ground state. Unterminated control frames do not automatically become text; Ctrl+C exits. This is a conservative terminal subset, not a general-purpose VT parser or authenticated user gesture channel.
 
 PTY regression `a81a949eaf95c93796530493004de2ca32ad6d5e` exercises split start marker, delays exceeding old 80ms/2s timers, punctuation and preedit payloads with embedded Ctrl+D, terminator recovery, unknown CSI and OSC/DCS, and Ctrl+C on an incomplete frame. New exact-head CI and independent re-review are required; do not reuse prior green CI as approval. Native Kmscon and production safe paste remain open.
+
+## Stage 1 disposition (2026-12-03)
+
+Stage 1 accepted at `5f93ee945644e4fa21147f25add933699810697f` in [CI 47027491053](https://github.com/wjhuang88/vita/actions/runs/47027491053). Independent Copilot review recommended approval with zero open findings. [PR #41](https://github.com/wjhuang88/vita/pull/41) merged as `25da9f68a3c4522ce59f2b5f8e661c25c25b971c`. Stage 2 graphical guest validation is tracked in [#42](https://github.com/wjhuang88/vita/issues/42).
