@@ -1,6 +1,6 @@
 # I011 — Offline Chinese IME and pure TUI feasibility
 
-Status: **Active — Stage 1 complete; Stages 2/3 pending**.
+Status: **Active — Stage 1 complete; Stage 2 active, Stage 3 pending**.
 Owner: [VITA-002-K](../backlog/active/VITA-002-K-chinese-ime.md) /
 [#40](https://github.com/wjhuang88/vita/issues/40).
 Related but independent: [VITA-002-A #30](https://github.com/wjhuang88/vita/issues/30).
@@ -165,3 +165,25 @@ PTY regression `a81a949eaf95c93796530493004de2ca32ad6d5e` exercises split start 
 ## Stage 1 disposition (2026-12-03)
 
 Stage 1 accepted at `5f93ee945644e4fa21147f25add933699810697f` in [CI 47027491053](https://github.com/wjhuang88/vita/actions/runs/47027491053). Independent Copilot review recommended approval with zero open findings. [PR #41](https://github.com/wjhuang88/vita/pull/41) merged as `25da9f68a3c4522ce59f2b5f8e661c25c25b971c`. Stage 2 graphical guest validation is tracked in [#42](https://github.com/wjhuang88/vita/issues/42).
+
+## Stage 2 isolated Alpine evidence (2026-12-13)
+
+Both heads passed focused CI and separate Copilot review with approval
+recommended and no outstanding findings. Both artifact downloads were verified.
+
+| Probe | Accepted HEAD | CI artifact | Squash commit |
+| --- | --- | --- | --- |
+| [#47](https://github.com/wjhuang88/vita/pull/47) build | `da86a63feaa26c66bcb51461f283f88874ed629f` | [48996332166 / 16626450103](https://github.com/wjhuang88/vita/actions/runs/48996332166/artifacts/16626450103) | `d0874c0fb87a43bc87a47645986533ad7f0b4444` |
+| [#48](https://github.com/wjhuang88/vita/pull/48) runtime | `a00a73f424beaafc96af9e4f5cb728dc927f05c6` | [48996740525 / 16626620232](https://github.com/wjhuang88/vita/actions/runs/48996740525/artifacts/16626620232) | `8579beccd09045274db9bc060c12dc857f9cc737` |
+
+[Build inventory](https://github.com/wjhuang88/vita/issues/42#issuecomment-7655383552)
+covers Kmscon 10.0.0, libtsm 4.5.0 and the separate Unifont module.
+[Runtime evidence](https://github.com/wjhuang88/vita/issues/42#issuecomment-7655433552)
+covers musl preloading, CLI help, terminfo, US keymap data and source glyphs
+U+4E2D and U+56FD. Preserve the upstream GNU GPL notice for this backend
+and obtain human license review before distribution.
+
+Next verify automatic module loading without preload, explicit Unifont selection,
+seat and DRM2D in an isolated Guest. Require the same root content for BIOS
+and OVMF, direct keyboard input, pixel evidence and independent ASCII recovery.
+All graphical, performance, product and human acceptance gates remain open.
