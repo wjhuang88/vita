@@ -4,6 +4,7 @@ on:
     paths:
       - .github/workflows/i011-kmscon.yml
       - scripts/ci/i011_kmscon.sh
+      - scripts/ci/i011_runtime.sh
 permissions:
   contents: read
 jobs:
@@ -18,10 +19,11 @@ jobs:
       - name: Build in disposable Alpine
         run: |
           image=alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
-          mkdir evidence
+          mkdir evidence transfer
           docker pull "$image"
           docker image inspect "$image" --format '{{index .RepoDigests 0}}' > evidence/image
-          docker run --rm -v "$PWD/scripts/ci/i011_kmscon.sh:/build.sh:ro" -v "$PWD/evidence:/evidence" "$image" sh /build.sh
+          docker run --rm -v "$PWD/scripts/ci/i011_kmscon.sh:/build.sh:ro" -v "$PWD/evidence:/evidence" -v "$PWD/transfer:/transfer" "$image" sh /build.sh
+          docker run --rm -v "$PWD/scripts/ci/i011_runtime.sh:/runtime.sh:ro" -v "$PWD/evidence:/evidence" -v "$PWD/transfer:/transfer:ro" "$image" sh /runtime.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
