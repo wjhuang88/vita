@@ -1,0 +1,141 @@
+name: I011 graphical guest prerequisites
+on:
+  pull_request:
+    paths:
+      - .github/workflows/i011-kmscon-guest.yml
+      - scripts/ci/i011_kmscon.sh
+      - scripts/ci/i011_runtime.sh
+permissions:
+  contents: read
+jobs:
+  qemu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        firmware: [bios, uefi]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sh scripts/validate_project_governance.sh .
+      - name: Install disposable VM tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 ovmf
+      - name: Probe graphical QMP transport (not guest acceptance)
+        env:
+          FIRMWARE: ${{ matrix.firmware }}
+        run: |
+          mkdir -p evidence
+          qemu-system-x86_64 --version > evidence/qemu-version
+          dpkg-query -W qemu-system-x86 ovmf > evidence/packages
+          python3 - <<'PY'
+          import json, os, pathlib, socket, subprocess, tempfile, time
+          evidence = pathlib.Path("evidence").resolve()
+          with tempfile.TemporaryDirectory() as tmp:
+              endpoint = str(pathlib.Path(tmp) / "qmp.sock")
+              args = ["qemu-system-x86_64", "-machine", "q35", "-accel", "tcg",
+                      "-m", "512", "-display", "none", "-vga", "none",
+                      "-device", "virtio-vga", "-nic", "none", "-no-reboot",
+                      "-qmp", "unix:" + endpoint + ",server=on,wait=off"]
+              if os.environ["FIRMWARE"] == "uefi":
+                  firmware = pathlib.Path("/usr/share/OVMF/OVMF_CODE_4M.fd")
+                  assert firmware.is_file()
+                  args += ["-drive", "if=pflash,format=raw,readonly=on,file=" + str(firmware)]
+              (evidence / "command.json").write_text(json.dumps(args))
+              with (evidence / "qemu.log").open("wb") as log:
+                  proc = subprocess.Popen(args, stdout=log, stderr=log)
+                  try:
+                      with socket.socket(socket.AF_UNIX) as sock:
+                          sock.settimeout(10)
+                          for _ in range(100):
+                              if proc.poll() is not None:
+                                  raise RuntimeError("QEMU exited")
+                              try:
+                                  sock.connect(endpoint)
+                                  break
+                              except (FileNotFoundError, ConnectionRefusedError):
+                                  time.sleep(.1)
+                          else:
+                              raise RuntimeError("QMP unavailable")
+                          with sock.makefile("rwb") as stream, (evidence / "qmp.jsonl").open("w") as trace:
+                              def receive():
+                                  msg = json.loads(stream.readline())
+                                  trace.write(json.dumps(msg) + "\n")
+                                  trace.flush()
+                                  return msg
+                              assert "QMP" in receive()
+                              def command(name, arguments=None):
+                                  msg = {"execute": name, "id": name}
+                                  if arguments is not None:
+                                      msg["arguments"] = arguments
+                                  stream.write(json.dumps(msg).encode() + b"\n")
+                                  stream.flush()
+                                  while True:
+                                      reply = receive()
+                                      if reply.get("id") == name:
+                                          if "error" in reply:
+                                              raise RuntimeError(reply)
+                                          return reply["return"]
+                              command("qmp_capabilities")
+                              command("query-status")
+                              time.sleep(3)
+                              screenshot = evidence / "firmware.ppm"
+                              command("screendump", {"filename": str(screenshot)})
+                              assert screenshot.read_bytes().startswith(b"P6\n")
+                  finally:
+                      proc.terminate()
+                      try:
+                          proc.wait(timeout=5)
+                      except subprocess.TimeoutExpired:
+                          proc.kill()
+                          proc.wait()
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: graphical-prerequisites-${{ matrix.firmware }}
+          path: evidence/
+  guest-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build pinned Kmscon and assemble disposable Alpine initramfs
+        run: |
+          mkdir evidence transfer
+          image=alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+          docker pull "$image"
+          docker run --rm -v "$PWD/scripts/ci/i011_kmscon.sh:/build.sh:ro" -v "$PWD/evidence:/evidence" -v "$PWD/transfer:/transfer" "$image" sh /build.sh
+          docker run --rm -v "$PWD/scripts/ci/i011_runtime.sh:/runtime.sh:ro" -v "$PWD/evidence:/evidence" -v "$PWD/transfer:/transfer" "$image" sh -ec '
+            set -o pipefail
+            sh /runtime.sh
+            apk add --no-cache linux-virt
+            apk info -v | sort > /evidence/guest-packages
+            cp /boot/vmlinuz-virt /transfer/kernel
+            printf "%s\n" "#!/bin/sh" "set -eu" "mount -t proc proc /proc" "mount -t sysfs sysfs /sys" "mount -t devtmpfs devtmpfs /dev" "uname -a" "test -s /usr/lib/kmscon/mod-unifont.so" "/usr/libexec/kmscon/kmscon --help >/dev/null 2>&1" "echo VITA_I011_GUEST_RUNTIME_OK" "poweroff -f" > /init
+            chmod 755 /init
+            cd /
+            find . -xdev -print | cpio -o -H newc 2>/evidence/cpio.log | gzip -1 > /transfer/root.cpio.gz
+          '
+          sha256sum transfer/kernel transfer/root.cpio.gz > evidence/guest-sha256
+      - name: Boot isolated Alpine runtime (direct kernel diagnostic)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86
+          set +e
+          timeout 120 qemu-system-x86_64 -machine q35 -accel tcg -m 1024 -display none -vga none -device virtio-vga -nic none -no-reboot -serial stdio -kernel transfer/kernel -initrd transfer/root.cpio.gz -append 'console=ttyS0 rdinit=/init panic=1' > evidence/guest-serial.log 2>&1
+          rc=$?
+          set -e
+          cat evidence/guest-serial.log
+          test "$rc" -eq 0
+          grep -Fxq VITA_I011_GUEST_RUNTIME_OK evidence/guest-serial.log || tr -d '\r' < evidence/guest-serial.log | grep -Fxq VITA_I011_GUEST_RUNTIME_OK
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: alpine-guest-runtime-diagnostic
+          path: evidence/
