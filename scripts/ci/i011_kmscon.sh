@@ -3,6 +3,7 @@ set -eu
 cd /tmp
 cp /etc/apk/repositories /evidence/repositories
 # Resolved on Alpine 3.24 x86_64 in CI 48995707771.
+# sqlite-libs revision refreshed after repository drift in CI 50241419651.
 apk add --no-cache \
     binutils=2.45.1-r1 \
     brotli-libs=1.2.1-r0 \
@@ -79,7 +80,7 @@ apk add --no-cache \
     python3=3.14.11-r0 \
     readline=8.3.3-r1 \
     samurai=1.2-r8 \
-    sqlite-libs=3.54.1-r0 \
+    sqlite-libs=3.54.1-r1 \
     xcb-proto-pyc=1.17.0-r1 \
     xcb-proto=1.17.0-r1 \
     xkeyboard-config=2.47-r0 \
