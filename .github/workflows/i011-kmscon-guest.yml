@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - .github/workflows/i011-kmscon-guest.yml
+      - scripts/ci/i011_kmscon.sh
+      - scripts/ci/i011_runtime.sh
 permissions:
   contents: read
 jobs:
@@ -110,13 +112,15 @@ jobs:
           docker pull "$image"
           docker run --rm -v "$PWD/scripts/ci/i011_kmscon.sh:/build.sh:ro" -v "$PWD/evidence:/evidence" -v "$PWD/transfer:/transfer" "$image" sh /build.sh
           docker run --rm -v "$PWD/scripts/ci/i011_runtime.sh:/runtime.sh:ro" -v "$PWD/evidence:/evidence" -v "$PWD/transfer:/transfer" "$image" sh -ec '
+            set -o pipefail
             sh /runtime.sh
             apk add --no-cache linux-virt
             apk info -v | sort > /evidence/guest-packages
             cp /boot/vmlinuz-virt /transfer/kernel
             printf "%s\n" "#!/bin/sh" "set -eu" "mount -t proc proc /proc" "mount -t sysfs sysfs /sys" "mount -t devtmpfs devtmpfs /dev" "uname -a" "test -s /usr/lib/kmscon/mod-unifont.so" "/usr/libexec/kmscon/kmscon --help >/dev/null 2>&1" "echo VITA_I011_GUEST_RUNTIME_OK" "poweroff -f" > /init
             chmod 755 /init
-            find / -xdev -print | cpio -o -H newc 2>/evidence/cpio.log | gzip -1 > /transfer/root.cpio.gz
+            cd /
+            find . -xdev -print | cpio -o -H newc 2>/evidence/cpio.log | gzip -1 > /transfer/root.cpio.gz
           '
           sha256sum transfer/kernel transfer/root.cpio.gz > evidence/guest-sha256
       - name: Boot isolated Alpine runtime (direct kernel diagnostic)
