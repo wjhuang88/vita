@@ -26,10 +26,16 @@ set -x
 mkdir -p /dev/pts /run /tmp
 mount -t devpts devpts /dev/pts -o mode=620,ptmxmode=0666
 chmod 1777 /tmp
+modprobe evdev
+chvt 1
+cat /sys/class/tty/tty0/active
 udevd --daemon
 udevadm trigger --action=add
 udevadm settle --timeout=15
-seatd &
+udevadm info --query=all --name=/dev/dri/card0
+ls -l /dev/input /dev/pts
+cat /sys/class/tty/tty0/active
+seatd -l debug &
 seat_pid=$!
 trap 'kill "$seat_pid" 2>/dev/null || :' EXIT
 i=0
@@ -43,12 +49,19 @@ export LIBSEAT_BACKEND=seatd SEATD_SOCK=/run/seatd.sock
 export XKB_DEFAULT_LAYOUT=us LANG=C.UTF-8
 # Only the diagnostic display process has root device access.
 # The fixed noninteractive terminal payload drops to nobody.
-openvt -c 1 -s -- /bin/sh -c 'exec "$@" 2>/dev/ttyS0' kmscon /usr/libexec/kmscon/kmscon --debug --vt 1 --drm --no-hwaccel --font-engine unifont --font-size 16 --xkb-layout us --no-issue --login -- /bin/su nobody -s /bin/sh -c /i011-session &
+openvt -c 1 -s -w -- /bin/sh -c 'exec "$@" 2>/dev/ttyS0' kmscon /usr/libexec/kmscon/kmscon --debug --vt 1 --drm --no-hwaccel --font-engine unifont --font-size 16 --xkb-layout us --no-issue --login -- /bin/sh /i011-launch-session &
 kms_pid=$!
 i=0
 while ! test -s /tmp/i011-session-ready; do
     i=$((i+1))
-    test "$i" -lt 30
+    if ! kill -0 "$kms_pid" || test "$i" -ge 30; then
+        echo VITA_I011_SESSION_FAILED
+        cat /sys/class/tty/tty0/active
+        ps
+        poweroff -f
+        sleep 10
+        exit 1
+    fi
     sleep 1
 done
 cat /tmp/i011-session-ready
