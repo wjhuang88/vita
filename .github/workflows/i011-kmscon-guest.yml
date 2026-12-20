@@ -102,6 +102,10 @@ jobs:
   guest-runtime:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [seatd, native]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -115,7 +119,7 @@ jobs:
           docker run --rm -v "$PWD/scripts/ci/i011_guest_init.sh:/guest-init.sh:ro" -v "$PWD/scripts/ci/i011_runtime.sh:/runtime.sh:ro" -v "$PWD/evidence:/evidence" -v "$PWD/transfer:/transfer" "$image" sh -ec '
             set -o pipefail
             sh /runtime.sh
-            apk add --no-cache linux-virt eudev seatd
+            apk add --no-cache linux-virt eudev seatd strace
             apk info -v | sort > /evidence/guest-packages
             cp /boot/vmlinuz-virt /transfer/kernel
             cp /guest-init.sh /init
@@ -140,9 +144,11 @@ jobs:
           tr -d '\r' < evidence/guest-serial.log | grep -Fxq VITA_I011_GUEST_DRM_OK
           grep -Fxq VITA_I011_GUEST_RUNTIME_OK evidence/guest-serial.log || tr -d '\r' < evidence/guest-serial.log | grep -Fxq VITA_I011_GUEST_RUNTIME_OK
       - name: Run Kmscon session and capture graphical evidence
+        env:
+          VITA_BACKEND: ${{ matrix.backend }}
         run: |
           python3 - <<'PY'
-          import json, pathlib, socket, subprocess, tempfile, time
+          import json, os, pathlib, socket, subprocess, tempfile, time
           ev = pathlib.Path("evidence").resolve()
           with tempfile.TemporaryDirectory() as tmp:
               endpoint = str(pathlib.Path(tmp) / "qmp")
@@ -150,7 +156,7 @@ jobs:
                       "-display", "none", "-vga", "none", "-device", "virtio-vga",
                       "-nic", "none", "-no-reboot", "-serial", "file:" + str(ev / "session-serial.log"),
                       "-kernel", "transfer/kernel", "-initrd", "transfer/root.cpio.gz",
-                      "-append", "console=tty0 console=ttyS0 rdinit=/init panic=1 vita_kmscon=1",
+                      "-append", "console=tty0 console=ttyS0 rdinit=/init panic=1 vita_kmscon=1 vita_backend=" + os.environ["VITA_BACKEND"],
                       "-qmp", "unix:" + endpoint + ",server=on,wait=off"]
               (ev / "session-command.json").write_text(json.dumps(args))
               with (ev / "session-qemu.log").open("wb") as log:
@@ -192,10 +198,10 @@ jobs:
         if: always()
         run: |
           for f in evidence/session-serial.log evidence/session-qemu.log; do
-            if test -f "$f"; then tail -n 180 "$f"; fi
+            if test -f "$f"; then cat "$f"; fi
           done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: alpine-guest-runtime-diagnostic
+          name: alpine-guest-runtime-diagnostic-${{ matrix.backend }}
           path: evidence/
