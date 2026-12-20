@@ -5,6 +5,7 @@ on:
       - .github/workflows/i011-kmscon-guest.yml
       - scripts/ci/i011_kmscon.sh
       - scripts/ci/i011_runtime.sh
+      - scripts/ci/i011_guest_init.sh
 permissions:
   contents: read
 jobs:
@@ -111,13 +112,15 @@ jobs:
           image=alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
           docker pull "$image"
           docker run --rm -v "$PWD/scripts/ci/i011_kmscon.sh:/build.sh:ro" -v "$PWD/evidence:/evidence" -v "$PWD/transfer:/transfer" "$image" sh /build.sh
-          docker run --rm -v "$PWD/scripts/ci/i011_runtime.sh:/runtime.sh:ro" -v "$PWD/evidence:/evidence" -v "$PWD/transfer:/transfer" "$image" sh -ec '
+          docker run --rm -v "$PWD/scripts/ci/i011_guest_init.sh:/guest-init.sh:ro" -v "$PWD/scripts/ci/i011_runtime.sh:/runtime.sh:ro" -v "$PWD/evidence:/evidence" -v "$PWD/transfer:/transfer" "$image" sh -ec '
             set -o pipefail
             sh /runtime.sh
-            apk add --no-cache linux-virt
+            apk add --no-cache linux-virt eudev seatd
             apk info -v | sort > /evidence/guest-packages
             cp /boot/vmlinuz-virt /transfer/kernel
-            printf "%s\n" "#!/bin/sh" "set -eu" "mount -t proc proc /proc" "mount -t sysfs sysfs /sys" "mount -t devtmpfs devtmpfs /dev" "uname -a" "modprobe virtio_gpu" "i=0; while ! test -c /dev/dri/card0; do i=\$((i+1)); test \$i -lt 20; sleep 1; done" "ls -l /dev/dri" "test -d /sys/class/drm/card0/device" "echo VITA_I011_GUEST_DRM_OK" "test -s /usr/lib/kmscon/mod-unifont.so" "/usr/libexec/kmscon/kmscon --help >/dev/null 2>&1" "echo VITA_I011_GUEST_RUNTIME_OK" "poweroff -f" > /init
+            cp /guest-init.sh /init
+            printf "%s\\n" "#!/bin/sh" "set -eu" "test -t 0" "test -t 1" "printf \\\"\\\\033[2J\\\\033[H中国\\\\r\\\\n\\\"" "id -u | sed s/^/uid=/ > /tmp/i011-session-ready" "sleep 60" > /i011-session
+            chmod 755 /i011-session
             chmod 755 /init
             cd /
             find . -xdev -print | cpio -o -H newc 2>/evidence/cpio.log | gzip -1 > /transfer/root.cpio.gz
@@ -135,6 +138,55 @@ jobs:
           test "$rc" -eq 0
           tr -d '\r' < evidence/guest-serial.log | grep -Fxq VITA_I011_GUEST_DRM_OK
           grep -Fxq VITA_I011_GUEST_RUNTIME_OK evidence/guest-serial.log || tr -d '\r' < evidence/guest-serial.log | grep -Fxq VITA_I011_GUEST_RUNTIME_OK
+      - name: Run Kmscon session and capture graphical evidence
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, socket, subprocess, tempfile, time
+          ev = pathlib.Path("evidence").resolve()
+          with tempfile.TemporaryDirectory() as tmp:
+              endpoint = str(pathlib.Path(tmp) / "qmp")
+              args = ["qemu-system-x86_64", "-machine", "q35", "-accel", "tcg", "-m", "1024",
+                      "-display", "none", "-vga", "none", "-device", "virtio-vga",
+                      "-nic", "none", "-no-reboot", "-serial", "file:" + str(ev / "session-serial.log"),
+                      "-kernel", "transfer/kernel", "-initrd", "transfer/root.cpio.gz",
+                      "-append", "console=ttyS0 rdinit=/init panic=1 vita_kmscon=1",
+                      "-qmp", "unix:" + endpoint + ",server=on,wait=off"]
+              (ev / "session-command.json").write_text(json.dumps(args))
+              with (ev / "session-qemu.log").open("wb") as log:
+                  proc = subprocess.Popen(args, stdout=log, stderr=log)
+                  try:
+                      deadline = time.monotonic() + 90
+                      while time.monotonic() < deadline:
+                          if proc.poll() is not None:
+                              raise RuntimeError("guest exited before session")
+                          serial = ev / "session-serial.log"
+                          if serial.exists() and "VITA_I011_KMSCON_SESSION_READY" in serial.read_text(errors="replace").splitlines():
+                              break
+                          time.sleep(.25)
+                      else:
+                          raise RuntimeError("session readiness timeout")
+                      with socket.socket(socket.AF_UNIX) as sock:
+                          sock.settimeout(10)
+                          sock.connect(endpoint)
+                          with sock.makefile("rwb") as stream:
+                              assert "QMP" in json.loads(stream.readline())
+                              for name, arguments in [("qmp_capabilities", {}), ("screendump", {"filename": str(ev / "kmscon-session.ppm")})]:
+                                  stream.write(json.dumps({"execute": name, "arguments": arguments, "id": name}).encode() + b"\n")
+                                  stream.flush()
+                                  while True:
+                                      reply = json.loads(stream.readline())
+                                      if reply.get("id") == name:
+                                          assert "return" in reply, reply
+                                          break
+                      assert (ev / "kmscon-session.ppm").read_bytes().startswith(b"P6\n")
+                  finally:
+                      proc.terminate()
+                      try:
+                          proc.wait(timeout=5)
+                      except subprocess.TimeoutExpired:
+                          proc.kill()
+                          proc.wait()
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
