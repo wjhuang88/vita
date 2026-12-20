@@ -119,7 +119,7 @@ jobs:
             apk info -v | sort > /evidence/guest-packages
             cp /boot/vmlinuz-virt /transfer/kernel
             cp /guest-init.sh /init
-            printf "%s\\n" "#!/bin/sh" "set -eu" "test -t 0" "test -t 1" "printf \\\"\\\\033[2J\\\\033[H中国\\\\r\\\\n\\\"" "id -u | sed s/^/uid=/ > /tmp/i011-session-ready" "sleep 60" > /i011-session
+            printf "%s\n" "#!/bin/sh" "set -eu" "test -t 0" "test -t 1" "echo 中国" "id -u | sed s/^/uid=/ > /tmp/i011-session-ready" "sleep 60" > /i011-session
             chmod 755 /i011-session
             chmod 755 /init
             cd /
@@ -187,6 +187,12 @@ jobs:
                           proc.kill()
                           proc.wait()
           PY
+      - name: Report guest session diagnostics
+        if: always()
+        run: |
+          for f in evidence/session-serial.log evidence/session-qemu.log; do
+            if test -f "$f"; then tail -n 180 "$f"; fi
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
