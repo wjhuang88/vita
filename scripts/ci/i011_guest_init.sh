@@ -35,6 +35,12 @@ udevadm settle --timeout=15
 udevadm info --query=all --name=/dev/dri/card0
 ls -l /dev/input /dev/pts
 cat /sys/class/tty/tty0/active
+backend=seatd
+if grep -qw vita_backend=native /proc/cmdline; then
+    backend=native
+fi
+printf 'VITA_I011_BACKEND=%s\n' "$backend"
+if test "$backend" = seatd; then
 seatd -l debug &
 seat_pid=$!
 trap 'kill "$seat_pid" 2>/dev/null || :' EXIT
@@ -46,10 +52,14 @@ while ! test -S /run/seatd.sock; do
     sleep 1
 done
 export LIBSEAT_BACKEND=seatd SEATD_SOCK=/run/seatd.sock
+seat_option=--libseat
+else
+    seat_option=--no-libseat
+fi
 export XKB_DEFAULT_LAYOUT=us LANG=C.UTF-8
 # Only the diagnostic display process has root device access.
 # The fixed noninteractive terminal payload drops to nobody.
-openvt -c 1 -s -w -- /bin/sh -c 'exec "$@" 2>/dev/ttyS0' kmscon /usr/libexec/kmscon/kmscon --debug --vt 1 --drm --no-hwaccel --font-engine unifont --font-size 16 --xkb-layout us --no-issue --login -- /bin/sh /i011-launch-session &
+openvt -c 1 -s -w -- /bin/sh -c 'exec strace -f -tt -s 100 -o /tmp/i011-strace "$@" 2>/dev/ttyS0' kmscon /usr/libexec/kmscon/kmscon --debug "$seat_option" --vt 1 --drm --no-hwaccel --font-engine unifont --font-size 16 --xkb-layout us --no-issue --login -- /bin/sh /i011-launch-session &
 kms_pid=$!
 i=0
 while ! test -s /tmp/i011-session-ready; do
@@ -58,6 +68,11 @@ while ! test -s /tmp/i011-session-ready; do
         echo VITA_I011_SESSION_FAILED
         cat /sys/class/tty/tty0/active
         ps
+        if test -f /tmp/i011-strace; then
+            echo VITA_I011_TRACE_BEGIN
+            tail -n 180 /tmp/i011-strace
+            echo VITA_I011_TRACE_END
+        fi
         poweroff -f
         sleep 10
         exit 1
