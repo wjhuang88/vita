@@ -117,7 +117,7 @@ jobs:
             apk add --no-cache linux-virt
             apk info -v | sort > /evidence/guest-packages
             cp /boot/vmlinuz-virt /transfer/kernel
-            printf "%s\n" "#!/bin/sh" "set -eu" "mount -t proc proc /proc" "mount -t sysfs sysfs /sys" "mount -t devtmpfs devtmpfs /dev" "uname -a" "test -s /usr/lib/kmscon/mod-unifont.so" "/usr/libexec/kmscon/kmscon --help >/dev/null 2>&1" "echo VITA_I011_GUEST_RUNTIME_OK" "poweroff -f" > /init
+            printf "%s\n" "#!/bin/sh" "set -eu" "mount -t proc proc /proc" "mount -t sysfs sysfs /sys" "mount -t devtmpfs devtmpfs /dev" "uname -a" "modprobe virtio_gpu" "i=0; while ! test -c /dev/dri/card0; do i=\$((i+1)); test \$i -lt 20; sleep 1; done" "ls -l /dev/dri" "test -d /sys/class/drm/card0/device" "echo VITA_I011_GUEST_DRM_OK" "test -s /usr/lib/kmscon/mod-unifont.so" "/usr/libexec/kmscon/kmscon --help >/dev/null 2>&1" "echo VITA_I011_GUEST_RUNTIME_OK" "poweroff -f" > /init
             chmod 755 /init
             cd /
             find . -xdev -print | cpio -o -H newc 2>/evidence/cpio.log | gzip -1 > /transfer/root.cpio.gz
@@ -133,6 +133,7 @@ jobs:
           set -e
           cat evidence/guest-serial.log
           test "$rc" -eq 0
+          tr -d '\r' < evidence/guest-serial.log | grep -Fxq VITA_I011_GUEST_DRM_OK
           grep -Fxq VITA_I011_GUEST_RUNTIME_OK evidence/guest-serial.log || tr -d '\r' < evidence/guest-serial.log | grep -Fxq VITA_I011_GUEST_RUNTIME_OK
       - uses: actions/upload-artifact@v4
         if: always()
