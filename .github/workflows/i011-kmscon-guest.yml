@@ -120,7 +120,8 @@ jobs:
             cp /boot/vmlinuz-virt /transfer/kernel
             cp /guest-init.sh /init
             printf "%s\n" "#!/bin/sh" "set -eu" "test -t 0" "test -t 1" "echo 中国" "id -u | sed s/^/uid=/ > /tmp/i011-session-ready" "sleep 60" > /i011-session
-            chmod 755 /i011-session
+            printf "%s\n" "#!/bin/sh" "set -ex" "exec 2>/dev/ttyS0" "id" "tty >&2" "exec /bin/su -s /bin/sh -c /i011-session nobody" > /i011-launch-session
+            chmod 755 /i011-session /i011-launch-session
             chmod 755 /init
             cd /
             find . -xdev -print | cpio -o -H newc 2>/evidence/cpio.log | gzip -1 > /transfer/root.cpio.gz
@@ -149,7 +150,7 @@ jobs:
                       "-display", "none", "-vga", "none", "-device", "virtio-vga",
                       "-nic", "none", "-no-reboot", "-serial", "file:" + str(ev / "session-serial.log"),
                       "-kernel", "transfer/kernel", "-initrd", "transfer/root.cpio.gz",
-                      "-append", "console=ttyS0 rdinit=/init panic=1 vita_kmscon=1",
+                      "-append", "console=tty0 console=ttyS0 rdinit=/init panic=1 vita_kmscon=1",
                       "-qmp", "unix:" + endpoint + ",server=on,wait=off"]
               (ev / "session-command.json").write_text(json.dumps(args))
               with (ev / "session-qemu.log").open("wb") as log:
