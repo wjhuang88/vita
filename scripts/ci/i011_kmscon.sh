@@ -106,6 +106,42 @@ sha512sum kmscon.tar.gz > /evidence/source.sha512
 echo 'da3b7f2d8aaa624561369939928dbc479da4abd9600f623d3eb49a4674674b84f200c72618fa57996bb739b5b0600eabd9ff27b46c3808e0c52bc80416e096b5  kmscon.tar.gz' | sha512sum -c -
 tar xzf kmscon.tar.gz
 cd kmscon-10.0.0
+# I011 diagnostic build only. libseat can queue enable during open or
+# device enumeration. Dispatch once after the VT callbacks are installed,
+# before epoll blocks. Leave activation exclusively to the seat listener.
+src=src/uterm_vt_libseat.c
+awk '
+/^static void vt_libseat_destroy\(/ {
+    print "static void dispatch_initial_seat(struct ev_eloop *loop, void *unused, void *data)"
+    print "{"
+    print "    struct uterm_vt_libseat *vt = data;"
+    print "    (void)unused;"
+    print "    ev_eloop_unregister_pre_cb(loop, dispatch_initial_seat, vt);"
+    print "    if (libseat_dispatch(vt->libseat, 0) < 0)"
+    print "        log_warning(\"initial libseat dispatch failed: %m\");"
+    print "}"
+    destroy++
+}
+/^[[:space:]]*close_tty\(vt\);/ && !registered {
+    print "    ev_eloop_unregister_pre_cb(vt->base.eloop, dispatch_initial_seat, vt);"
+    cleanup++
+}
+/^[[:space:]]*ret = input_register_key_cb\(/ {
+    print "    ret = ev_eloop_register_pre_cb(vt->base.eloop, dispatch_initial_seat, vt);"
+    print "    if (ret) goto err_libseat_fd;"
+    registered++
+}
+/^err_libseat_fd:/ {
+    print
+    print "    ev_eloop_unregister_pre_cb(vt->base.eloop, dispatch_initial_seat, vt);"
+    rollback++
+    next
+}
+{ print }
+END { if (destroy != 1 || registered != 1 || cleanup != 1 || rollback != 1) exit 1 }
+' "$src" > "$src.new"
+mv "$src.new" "$src"
+cp "$src" /evidence/uterm_vt_libseat.c
 find . -iname '*license*' -o -iname '*copying*' -o -iname '*unifont*' > /evidence/source-inventory
 meson setup build --prefix=/usr --buildtype=release --wrap-mode=nofallback \
     -Dtests=false -Ddocs=disabled -Dvideo_drm2d=enabled -Dvideo_drm3d=disabled \
