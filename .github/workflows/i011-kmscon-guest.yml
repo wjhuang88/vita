@@ -123,8 +123,10 @@ jobs:
             apk info -v | sort > /evidence/guest-packages
             cp /boot/vmlinuz-virt /transfer/kernel
             cp /guest-init.sh /init
-            printf "%s\n" "#!/bin/sh" "set -eu" "test -t 0" "test -t 1" "echo 中国" "id -u | sed s/^/uid=/ > /tmp/i011-session-ready" "sleep 60" > /i011-session
-            printf "%s\n" "#!/bin/sh" "set -ex" "exec 2>/dev/ttyS0" "id" "tty >&2" "exec /bin/su -s /bin/sh -c /i011-session nobody" > /i011-launch-session
+            printf "%s\n" "#!/bin/sh" "set -eu" "test -t 0" "test -t 1" "stty -echo" "id -u | sed s/^/uid=/ > /tmp/i011-session-ready" \
+              "read -r keys" "test \"\$keys\" = zhongguo" \
+              "printf \"\\033[2J\\033[H中国\\n\"" "sleep 60" > /i011-session
+            printf "%s\n" "#!/bin/sh" "set -e" "exec 2>/dev/ttyS0" "id >&2" "tty >&2" "exec /bin/su -s /bin/sh -c /i011-session nobody" > /i011-launch-session
             chmod 755 /i011-session /i011-launch-session
             chmod 755 /init
             cd /
@@ -177,7 +179,7 @@ jobs:
                           sock.connect(endpoint)
                           with sock.makefile("rwb") as stream:
                               assert "QMP" in json.loads(stream.readline())
-                              for name, arguments in [("qmp_capabilities", {}), ("screendump", {"filename": str(ev / "kmscon-session.ppm")})]:
+                              def command(name, arguments):
                                   stream.write(json.dumps({"execute": name, "arguments": arguments, "id": name}).encode() + b"\n")
                                   stream.flush()
                                   while True:
@@ -185,7 +187,30 @@ jobs:
                                       if reply.get("id") == name:
                                           assert "return" in reply, reply
                                           break
-                      assert (ev / "kmscon-session.ppm").read_bytes().startswith(b"P6\n")
+                              command("qmp_capabilities", {})
+                              for key in [*"zhongguo", "ret"]:
+                                  command("send-key", {"keys": [{"type": "qcode", "data": key}], "hold-time": 50})
+                                  time.sleep(.2)
+                              # Reviewed 32x16 Unifont 中国 crop from run 50738457079,
+                              # native artifact 17412031373. Fixed output, no IME claim.
+                              mask = bytes.fromhex("0100000001007ffc01004004010040043ff85ff4210841042108410421084fe421084104210841443ff8412421085ff4010040040100400401007ffc01004004")
+                              expected = b"".join(bytes([229 if b & (128 >> i) else 0]) * 3
+                                                  for b in mask for i in range(8))
+                              frame = ev / "kmscon-session.ppm"
+                              for attempt in range(20):
+                                  time.sleep(.25)
+                                  command("screendump", {"filename": str(frame)})
+                                  magic, size, depth, pixels = frame.read_bytes().split(b"\n", 3)
+                                  width, height = map(int, size.split())
+                                  if (magic != b"P6" or depth != b"255" or width < 32 or height < 16
+                                          or len(pixels) != width * height * 3):
+                                      raise RuntimeError("invalid screenshot")
+                                  crop = b"".join(pixels[y*width*3:y*width*3+96] for y in range(16))
+                                  if crop == expected:
+                                      print("I011 keyboard zhongguo + fixed 中国 pixels verified")
+                                      break
+                              else:
+                                  raise RuntimeError("keyboard delivery or fixed 中国 pixel check failed")
                   finally:
                       proc.terminate()
                       try:
