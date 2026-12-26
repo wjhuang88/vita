@@ -1,0 +1,288 @@
+name: I011 graphical guest prerequisites
+on:
+  pull_request:
+    paths:
+      - .github/workflows/i011-kmscon-guest.yml
+      - scripts/ci/i011_kmscon.sh
+      - prototypes/ime-input-spike/**
+      - scripts/ci/i011_runtime.sh
+      - scripts/ci/i011_guest_init.sh
+permissions:
+  contents: read
+jobs:
+  qemu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        firmware: [bios, uefi]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sh scripts/validate_project_governance.sh .
+      - name: Install disposable VM tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 ovmf
+      - name: Probe graphical QMP transport (not guest acceptance)
+        env:
+          FIRMWARE: ${{ matrix.firmware }}
+        run: |
+          mkdir -p evidence
+          qemu-system-x86_64 --version > evidence/qemu-version
+          dpkg-query -W qemu-system-x86 ovmf > evidence/packages
+          python3 - <<'PY'
+          import json, os, pathlib, socket, subprocess, tempfile, time
+          evidence = pathlib.Path("evidence").resolve()
+          with tempfile.TemporaryDirectory() as tmp:
+              endpoint = str(pathlib.Path(tmp) / "qmp.sock")
+              args = ["qemu-system-x86_64", "-machine", "q35", "-accel", "tcg",
+                      "-m", "512", "-display", "none", "-vga", "none",
+                      "-device", "virtio-vga", "-nic", "none", "-no-reboot",
+                      "-qmp", "unix:" + endpoint + ",server=on,wait=off"]
+              if os.environ["FIRMWARE"] == "uefi":
+                  firmware = pathlib.Path("/usr/share/OVMF/OVMF_CODE_4M.fd")
+                  assert firmware.is_file()
+                  args += ["-drive", "if=pflash,format=raw,readonly=on,file=" + str(firmware)]
+              (evidence / "command.json").write_text(json.dumps(args))
+              with (evidence / "qemu.log").open("wb") as log:
+                  proc = subprocess.Popen(args, stdout=log, stderr=log)
+                  try:
+                      with socket.socket(socket.AF_UNIX) as sock:
+                          sock.settimeout(10)
+                          for _ in range(100):
+                              if proc.poll() is not None:
+                                  raise RuntimeError("QEMU exited")
+                              try:
+                                  sock.connect(endpoint)
+                                  break
+                              except (FileNotFoundError, ConnectionRefusedError):
+                                  time.sleep(.1)
+                          else:
+                              raise RuntimeError("QMP unavailable")
+                          with sock.makefile("rwb") as stream, (evidence / "qmp.jsonl").open("w") as trace:
+                              def receive():
+                                  msg = json.loads(stream.readline())
+                                  trace.write(json.dumps(msg) + "\n")
+                                  trace.flush()
+                                  return msg
+                              assert "QMP" in receive()
+                              def command(name, arguments=None):
+                                  msg = {"execute": name, "id": name}
+                                  if arguments is not None:
+                                      msg["arguments"] = arguments
+                                  stream.write(json.dumps(msg).encode() + b"\n")
+                                  stream.flush()
+                                  while True:
+                                      reply = receive()
+                                      if reply.get("id") == name:
+                                          if "error" in reply:
+                                              raise RuntimeError(reply)
+                                          return reply["return"]
+                              command("qmp_capabilities")
+                              command("query-status")
+                              time.sleep(3)
+                              screenshot = evidence / "firmware.ppm"
+                              command("screendump", {"filename": str(screenshot)})
+                              assert screenshot.read_bytes().startswith(b"P6\n")
+                  finally:
+                      proc.terminate()
+                      try:
+                          proc.wait(timeout=5)
+                      except subprocess.TimeoutExpired:
+                          proc.kill()
+                          proc.wait()
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: graphical-prerequisites-${{ matrix.firmware }}
+          path: evidence/
+  guest-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [seatd, native]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build pinned Kmscon and assemble disposable Alpine initramfs
+        run: |
+          mkdir evidence transfer
+          target=x86_64-unknown-linux-musl
+          rustup toolchain install 1.99.0 --profile minimal --target "$target"
+          (
+            cd prototypes/ime-input-spike
+            # Diagnostic only: force a full repaint on dirty frames. The
+            # original incremental draw left wide glyph fragments in run
+            # 51913379397. Keep the exact change alongside the screenshots.
+            test "$(grep -c 'terminal.draw(|frame|' src/main.rs)" -eq 1
+            sed -i '/terminal\.draw(|frame|/i\            terminal.clear()?;' src/main.rs
+            git diff -- src/main.rs > ../../evidence/ime-repaint.patch
+            test -s ../../evidence/ime-repaint.patch
+            cargo +1.99.0 build --target "$target" --release
+            cp Cargo.lock ../../evidence/
+            cp "target/$target/release/vita-ime-input-spike" ../../transfer/ime
+          )
+          sha256sum transfer/ime > evidence/ime.sha256
+          image=alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+          docker pull "$image"
+          docker run --rm -v "$PWD/scripts/ci/i011_kmscon.sh:/build.sh:ro" -v "$PWD/evidence:/evidence" -v "$PWD/transfer:/transfer" "$image" sh /build.sh
+          docker run --rm -v "$PWD/scripts/ci/i011_guest_init.sh:/guest-init.sh:ro" -v "$PWD/scripts/ci/i011_runtime.sh:/runtime.sh:ro" -v "$PWD/evidence:/evidence" -v "$PWD/transfer:/transfer" "$image" sh -ec '
+            set -o pipefail
+            sh /runtime.sh
+            apk add --no-cache linux-virt eudev seatd strace
+            apk info -v | sort > /evidence/guest-packages
+            cp /boot/vmlinuz-virt /transfer/kernel
+            cp /guest-init.sh /init
+            cp /transfer/ime /i011-ime
+            printf "%s\n" "#!/bin/sh" "set -eu" "test -t 0" "test -t 1" "stty -echo" "id -u | sed s/^/uid=/ > /tmp/i011-session-ready" \
+              "read -r keys" "test \"\$keys\" = zhongguo" \
+              "printf \"\\033[2J\\033[H中国\\n\"" "read -r next" "stty echo" "export HOME=/tmp" "exec /i011-ime" > /i011-session
+            printf "%s\n" "#!/bin/sh" "set -e" "exec 2>/dev/ttyS0" "id >&2" "tty >&2" "exec /bin/su -s /bin/sh -c /i011-session nobody" > /i011-launch-session
+            chmod 755 /i011-session /i011-launch-session
+            chmod 755 /init
+            cd /
+            find . -xdev -print | cpio -o -H newc 2>/evidence/cpio.log | gzip -1 > /transfer/root.cpio.gz
+          '
+          sha256sum transfer/kernel transfer/root.cpio.gz > evidence/guest-sha256
+      - name: Boot isolated Alpine runtime (direct kernel diagnostic)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86
+          set +e
+          timeout 120 qemu-system-x86_64 -machine q35 -accel tcg -m 1024 -display none -vga none -device virtio-vga -nic none -no-reboot -serial stdio -kernel transfer/kernel -initrd transfer/root.cpio.gz -append 'console=ttyS0 rdinit=/init panic=1' > evidence/guest-serial.log 2>&1
+          rc=$?
+          set -e
+          cat evidence/guest-serial.log
+          test "$rc" -eq 0
+          tr -d '\r' < evidence/guest-serial.log | grep -Fxq VITA_I011_GUEST_DRM_OK
+          grep -Fxq VITA_I011_GUEST_RUNTIME_OK evidence/guest-serial.log || tr -d '\r' < evidence/guest-serial.log | grep -Fxq VITA_I011_GUEST_RUNTIME_OK
+      - name: Run Kmscon session and capture graphical evidence
+        env:
+          VITA_BACKEND: ${{ matrix.backend }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, socket, subprocess, tempfile, time
+          ev = pathlib.Path("evidence").resolve()
+          with tempfile.TemporaryDirectory() as tmp:
+              endpoint = str(pathlib.Path(tmp) / "qmp")
+              args = ["qemu-system-x86_64", "-machine", "q35", "-accel", "tcg", "-m", "1024",
+                      "-display", "none", "-vga", "none", "-device", "virtio-vga",
+                      "-nic", "none", "-no-reboot", "-serial", "file:" + str(ev / "session-serial.log"),
+                      "-kernel", "transfer/kernel", "-initrd", "transfer/root.cpio.gz",
+                      "-append", "console=tty0 console=ttyS0 rdinit=/init panic=1 vita_kmscon=1 vita_backend=" + os.environ["VITA_BACKEND"],
+                      "-qmp", "unix:" + endpoint + ",server=on,wait=off"]
+              (ev / "session-command.json").write_text(json.dumps(args))
+              with (ev / "session-qemu.log").open("wb") as log:
+                  proc = subprocess.Popen(args, stdout=log, stderr=log)
+                  try:
+                      deadline = time.monotonic() + 90
+                      while time.monotonic() < deadline:
+                          if proc.poll() is not None:
+                              raise RuntimeError("guest exited before session")
+                          serial = ev / "session-serial.log"
+                          if serial.exists() and "VITA_I011_KMSCON_SESSION_READY" in serial.read_text(errors="replace").splitlines():
+                              break
+                          time.sleep(.25)
+                      else:
+                          raise RuntimeError("session readiness timeout")
+                      with socket.socket(socket.AF_UNIX) as sock:
+                          sock.settimeout(10)
+                          sock.connect(endpoint)
+                          with sock.makefile("rwb") as stream:
+                              assert "QMP" in json.loads(stream.readline())
+                              def command(name, arguments):
+                                  stream.write(json.dumps({"execute": name, "arguments": arguments, "id": name}).encode() + b"\n")
+                                  stream.flush()
+                                  while True:
+                                      reply = json.loads(stream.readline())
+                                      if reply.get("id") == name:
+                                          assert "return" in reply, reply
+                                          break
+                              command("qmp_capabilities", {})
+                              for key in [*"zhongguo", "ret"]:
+                                  command("send-key", {"keys": [{"type": "qcode", "data": key}], "hold-time": 50})
+                                  time.sleep(.2)
+                              # Reviewed 32x16 Unifont 中国 crop from run 50738457079,
+                              # native artifact 17412031373. Fixed output, no IME claim.
+                              mask = bytes.fromhex("0100000001007ffc01004004010040043ff85ff4210841042108410421084fe421084104210841443ff8412421085ff4010040040100400401007ffc01004004")
+                              expected = b"".join(bytes([229 if b & (128 >> i) else 0]) * 3
+                                                  for b in mask for i in range(8))
+                              frame = ev / "kmscon-session.ppm"
+                              for attempt in range(20):
+                                  time.sleep(.25)
+                                  command("screendump", {"filename": str(frame)})
+                                  magic, size, depth, pixels = frame.read_bytes().split(b"\n", 3)
+                                  width, height = map(int, size.split())
+                                  if (magic != b"P6" or depth != b"255" or width < 32 or height < 16
+                                          or len(pixels) != width * height * 3):
+                                      raise RuntimeError("invalid screenshot")
+                                  crop = b"".join(pixels[y*width*3:y*width*3+96] for y in range(16))
+                                  if crop == expected:
+                                      print("I011 keyboard zhongguo + fixed 中国 pixels verified")
+                                      break
+                              else:
+                                  raise RuntimeError("keyboard delivery or fixed 中国 pixel check failed")
+                              # Start the repaint diagnostic Stage-1 TUI on the same nobody PTY.
+                              def key(code):
+                                  command("send-key", {"keys": [{"type": "qcode", "data": code}], "hold-time": 50})
+                                  time.sleep(.2)
+
+                              def wait_frame(name, check):
+                                  path = ev / ("ime-" + name + ".ppm")
+                                  for _ in range(32):
+                                      time.sleep(.25)
+                                      command("screendump", {"filename": str(path)})
+                                      header, dims, maximum, buf = path.read_bytes().split(b"\n", 3)
+                                      if (header, dims, maximum) != (magic, size, depth) or len(buf) != len(pixels):
+                                          raise RuntimeError("unexpected IME display geometry")
+                                      def cells(row, col, count):
+                                          start = (row * 16 * width + col * 8) * 3
+                                          return b"".join(buf[i:i+count*24] for i in
+                                                          range(start, start+16*width*3, width*3))
+                                      if check(cells):
+                                          print("I011 IME verified", name)
+                                          return cells
+                                  raise RuntimeError("IME screen mismatch: " + name)
+
+                              key("ret")
+                              # Header S=0 E=0, editor on row 4, preedit on 5, candidates on 8.
+                              initial = wait_frame("ready", lambda c: any(c(1,1,7)) and any(c(8,1,8))
+                                                   and any(c(3,1,10)) and not any(c(5,7,8)))
+                              for letter in "zhongguo":
+                                  key(letter)
+                              def candidate(c):
+                                  return (c(1,1,7) == initial(1,1,7) and any(c(5,7,8))
+                                          and c(4,7,4) != expected
+                                          and any(c(8,x,4) == expected for x in range(13,24)))
+                              wait_frame("candidate", candidate)
+                              key("spc")
+                              wait_frame("committed", lambda c: c(4,7,4) == expected and not any(c(5,7,8))
+                                         and c(1,1,3) == initial(1,1,3) and c(1,7,1) != initial(1,7,1)
+                                         and c(8,1,width//8-2) == initial(8,1,width//8-2)
+                                         and not any(c(8,19,width//8-20)))
+                  finally:
+                      proc.terminate()
+                      try:
+                          proc.wait(timeout=5)
+                      except subprocess.TimeoutExpired:
+                          proc.kill()
+                          proc.wait()
+          PY
+      - name: Report guest session diagnostics
+        if: always()
+        run: |
+          for f in evidence/session-serial.log evidence/session-qemu.log; do
+            if test -f "$f"; then cat "$f"; fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: alpine-guest-runtime-diagnostic-${{ matrix.backend }}
+          path: evidence/
