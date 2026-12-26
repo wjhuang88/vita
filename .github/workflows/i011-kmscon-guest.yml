@@ -118,6 +118,13 @@ jobs:
           rustup toolchain install 1.99.0 --profile minimal --target "$target"
           (
             cd prototypes/ime-input-spike
+            # Diagnostic only: force a full repaint on dirty frames. The
+            # original incremental draw left wide glyph fragments in run
+            # 51913379397. Keep the exact change alongside the screenshots.
+            test "$(grep -c 'terminal.draw(|frame|' src/main.rs)" -eq 1
+            sed -i '/terminal\.draw(|frame|/i\            terminal.clear()?;' src/main.rs
+            git diff -- src/main.rs > ../../evidence/ime-repaint.patch
+            test -s ../../evidence/ime-repaint.patch
             cargo +1.99.0 build --target "$target" --release
             cp Cargo.lock ../../evidence/
             cp "target/$target/release/vita-ime-input-spike" ../../transfer/ime
@@ -222,7 +229,7 @@ jobs:
                                       break
                               else:
                                   raise RuntimeError("keyboard delivery or fixed 中国 pixel check failed")
-                              # Start the unmodified Stage-1 TUI on the same nobody PTY.
+                              # Start the repaint diagnostic Stage-1 TUI on the same nobody PTY.
                               def key(code):
                                   command("send-key", {"keys": [{"type": "qcode", "data": code}], "hold-time": 50})
                                   time.sleep(.2)
@@ -258,7 +265,8 @@ jobs:
                               key("spc")
                               wait_frame("committed", lambda c: c(4,7,4) == expected and not any(c(5,7,8))
                                          and c(1,1,3) == initial(1,1,3) and c(1,7,1) != initial(1,7,1)
-                                         and c(8,1,12) == initial(8,1,12))
+                                         and c(8,1,width//8-2) == initial(8,1,width//8-2)
+                                         and not any(c(8,19,width//8-20)))
                   finally:
                       proc.terminate()
                       try:
