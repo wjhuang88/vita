@@ -7,6 +7,7 @@ on:
       - prototypes/ime-input-spike/**
       - scripts/ci/i011_runtime.sh
       - scripts/ci/i011_guest_init.sh
+      - scripts/ci/i011_recovery.py
 permissions:
   contents: read
 jobs:
@@ -298,6 +299,10 @@ jobs:
                           proc.wait()
           PY
           done
+      - name: Exercise offline recovery on direct-kernel fault boots
+        if: matrix.backend == 'seatd'
+        timeout-minutes: 10
+        run: python3 scripts/ci/i011_recovery.py
       - name: Report guest session diagnostics
         if: always()
         run: |

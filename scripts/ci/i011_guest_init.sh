@@ -11,18 +11,73 @@ else
     echo VITA_I011_BOOT_BIOS
 fi
 cat /proc/cmdline
-modprobe virtio_gpu
+# Fail closed on startup faults. Only the fixed nobody menu reads tty2.
+recover() {
+    set +x
+    echo "I011_FAILURE=$1"
+    mkdir -p /tmp
+    chmod 1777 /tmp
+    cat > /i011-recover <<'MENU'
+#!/bin/sh
+set -eu
+test "$(id -u)" = 65534
+test "$(tty)" = /dev/tty2
+stty sane -echo
+printf '\033[2J\033[HVITA ASCII RECOVERY\ns status   q shutdown\n'
+echo ready > /tmp/menu-ready
+while read -r action; do
+    case "$action" in
+        s) echo "Offline. No agent. Local UID 65534."
+           echo status > /tmp/menu-status ;;
+        q) echo quit > /tmp/menu-quit
+           exit 0 ;;
+        *) echo "S or Q (lowercase)" ;;
+    esac
+done
+MENU
+    chmod 755 /i011-recover
+    openvt -c 2 -s -w -- /bin/su -s /bin/sh -c /i011-recover nobody &
+    menu=$!
+    for phase in ready status quit; do
+        n=0
+        while ! test -s "/tmp/menu-$phase"; do
+            n=$((n+1))
+            if test "$n" -ge 15; then
+                echo I011_MENU_TIMEOUT
+                poweroff -f
+                exit 1
+            fi
+            sleep 1
+        done
+        test "$phase" = quit || grep -Fxq tty2 /sys/class/tty/tty0/active
+        echo "I011_MENU=$phase"
+    done
+    wait "$menu"
+    poweroff -f
+    exit 0
+}
+# Fault injection changes only the disposable initramfs.
+for option in $(cat /proc/cmdline); do
+    case "$option" in
+        vita_fault=font) rm /usr/lib/kmscon/mod-unifont.so ;;
+        vita_fault=kmscon) chmod -x /usr/libexec/kmscon/kmscon ;;
+        vita_fault=ime) chmod -x /i011-ime ;;
+        vita_fault=seatd) chmod -x "$(command -v seatd)" ;;
+    esac
+done
+modprobe virtio_gpu || recover gpu
 i=0
 while ! test -c /dev/dri/card0; do
     i=$((i+1))
-    test "$i" -lt 20
+    test "$i" -lt 20 || recover gpu
     sleep 1
 done
 ls -l /dev/dri
 test -d /sys/class/drm/card0/device
 echo VITA_I011_GUEST_DRM_OK
-test -s /usr/lib/kmscon/mod-unifont.so
-/usr/libexec/kmscon/kmscon --help >/dev/null 2>&1
+test -s /usr/lib/kmscon/mod-unifont.so || recover font
+/usr/libexec/kmscon/kmscon --help >/dev/null 2>&1 || recover kmscon
+/bin/su -s /bin/sh -c "test -x /i011-ime" nobody || recover ime
 echo VITA_I011_GUEST_RUNTIME_OK
 if ! grep -qw vita_kmscon=1 /proc/cmdline; then
     poweroff -f
@@ -52,9 +107,9 @@ seat_pid=$!
 trap 'kill "$seat_pid" 2>/dev/null || :' EXIT
 i=0
 while ! test -S /run/seatd.sock; do
-    kill -0 "$seat_pid"
+    kill -0 "$seat_pid" || recover seatd
     i=$((i+1))
-    test "$i" -lt 10
+    test "$i" -lt 10 || recover seatd
     sleep 1
 done
 export LIBSEAT_BACKEND=seatd SEATD_SOCK=/run/seatd.sock
@@ -79,9 +134,7 @@ while ! test -s /tmp/i011-session-ready; do
             tail -n 180 /tmp/i011-strace
             echo VITA_I011_TRACE_END
         fi
-        poweroff -f
-        sleep 10
-        exit 1
+        recover session
     fi
     sleep 1
 done
