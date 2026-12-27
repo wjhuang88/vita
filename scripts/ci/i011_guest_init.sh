@@ -5,6 +5,12 @@ mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 mount -t devtmpfs devtmpfs /dev
 uname -a
+if test -d /sys/firmware/efi; then
+    echo VITA_I011_BOOT_UEFI
+else
+    echo VITA_I011_BOOT_BIOS
+fi
+cat /proc/cmdline
 modprobe virtio_gpu
 i=0
 while ! test -c /dev/dri/card0; do

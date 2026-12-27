@@ -156,21 +156,45 @@ jobs:
           test "$rc" -eq 0
           tr -d '\r' < evidence/guest-serial.log | grep -Fxq VITA_I011_GUEST_DRM_OK
           grep -Fxq VITA_I011_GUEST_RUNTIME_OK evidence/guest-serial.log || tr -d '\r' < evidence/guest-serial.log | grep -Fxq VITA_I011_GUEST_RUNTIME_OK
-      - name: Run Kmscon session and capture graphical evidence
+      - name: Boot the same read-only GRUB ISO under SeaBIOS and OVMF
         env:
           VITA_BACKEND: ${{ matrix.backend }}
         run: |
-          python3 - <<'PY'
+          sudo apt-get install -y grub-pc-bin grub-efi-amd64-bin grub-common xorriso mtools ovmf
+          mkdir -p iso/boot/grub
+          cp transfer/kernel transfer/root.cpio.gz iso/boot/
+          cat > iso/boot/grub/grub.cfg <<EOF
+          set timeout=0
+          menuentry "Vita I011 isolated IME" {
+              linux /boot/kernel console=tty0 console=ttyS0 rdinit=/init panic=1 vita_kmscon=1 vita_backend=$VITA_BACKEND
+              initrd /boot/root.cpio.gz
+          }
+          EOF
+          cp iso/boot/grub/grub.cfg evidence/
+          grub-mkrescue -o transfer/guest.iso iso
+          sha256sum transfer/guest.iso /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/seabios/bios-256k.bin > evidence/boot.sha256
+          dpkg-query -W qemu-system-x86 ovmf seabios grub-pc-bin grub-efi-amd64-bin > evidence/boot-packages
+          for firmware in bios uefi; do
+            sha256sum -c evidence/boot.sha256
+            FIRMWARE="$firmware" python3 - <<'PY'
           import json, os, pathlib, socket, subprocess, tempfile, time
-          ev = pathlib.Path("evidence").resolve()
+          firmware = os.environ["FIRMWARE"]
+          ev = pathlib.Path("evidence", firmware).resolve()
+          ev.mkdir()
           with tempfile.TemporaryDirectory() as tmp:
               endpoint = str(pathlib.Path(tmp) / "qmp")
               args = ["qemu-system-x86_64", "-machine", "q35", "-accel", "tcg", "-m", "1024",
                       "-display", "none", "-vga", "none", "-device", "virtio-vga",
                       "-nic", "none", "-no-reboot", "-serial", "file:" + str(ev / "session-serial.log"),
-                      "-kernel", "transfer/kernel", "-initrd", "transfer/root.cpio.gz",
-                      "-append", "console=tty0 console=ttyS0 rdinit=/init panic=1 vita_kmscon=1 vita_backend=" + os.environ["VITA_BACKEND"],
+                      "-boot", "order=d", "-drive", "file=transfer/guest.iso,media=cdrom,readonly=on,format=raw",
                       "-qmp", "unix:" + endpoint + ",server=on,wait=off"]
+              if firmware == "uefi":
+                  nvram = pathlib.Path(tmp) / "vars.fd"
+                  nvram.write_bytes(pathlib.Path("/usr/share/OVMF/OVMF_VARS_4M.fd").read_bytes())
+                  args += ["-drive", "if=pflash,unit=0,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd",
+                           "-drive", "if=pflash,unit=1,format=raw,file=" + str(nvram)]
+              else:
+                  args += ["-bios", "/usr/share/seabios/bios-256k.bin"]
               (ev / "session-command.json").write_text(json.dumps(args))
               with (ev / "session-qemu.log").open("wb") as log:
                   proc = subprocess.Popen(args, stdout=log, stderr=log)
@@ -185,6 +209,11 @@ jobs:
                           time.sleep(.25)
                       else:
                           raise RuntimeError("session readiness timeout")
+                      lines = serial.read_text(errors="replace").splitlines()
+                      for marker in ("VITA_I011_BOOT_" + firmware.upper(), "uid=65534",
+                                     "VITA_I011_BACKEND=" + os.environ["VITA_BACKEND"]):
+                          if marker not in lines:
+                              raise RuntimeError("missing guest evidence: " + marker)
                       with socket.socket(socket.AF_UNIX) as sock:
                           sock.settimeout(10)
                           sock.connect(endpoint)
@@ -268,10 +297,11 @@ jobs:
                           proc.kill()
                           proc.wait()
           PY
+          done
       - name: Report guest session diagnostics
         if: always()
         run: |
-          for f in evidence/session-serial.log evidence/session-qemu.log; do
+          for f in evidence/*/session-serial.log evidence/*/session-qemu.log; do
             if test -f "$f"; then cat "$f"; fi
           done
       - uses: actions/upload-artifact@v4
