@@ -16,9 +16,9 @@ def exercise(fault, tmp):
                "vita_backend=seatd vita_fault=" + fault)
     if fault == "gpu":
         cmdline += " module_blacklist=virtio_gpu"
+    display = ["-vga", "std"] if fault == "gpu" else ["-vga", "none", "-device", "virtio-vga"]
     args = ["qemu-system-x86_64", "-machine", "q35", "-accel", "tcg",
-            "-m", "1024", "-display", "none", "-vga", "std",
-            "-device", "virtio-gpu-pci", "-nic", "none", "-no-reboot",
+            "-m", "1024", "-display", "none", *display, "-nic", "none", "-no-reboot",
             "-serial", "file:" + str(serial), "-kernel", "transfer/kernel",
             "-initrd", "transfer/root.cpio.gz", "-append", cmdline,
             "-qmp", "unix:" + endpoint + ",server=on,wait=off"]
@@ -65,8 +65,17 @@ def exercise(fault, tmp):
                     wait_for("I011_MENU=" + stage)
                     frame = out / (stage + ".ppm")
                     request("screendump", filename=str(frame))
-                    if not frame.read_bytes().startswith(b"P6\n"):
+                    magic, size, depth, pixels = frame.read_bytes().split(b"\n", 3)
+                    width, height = map(int, size.split())
+                    if magic != b"P6" or depth != b"255" or len(pixels) != width*height*3:
                         raise RuntimeError("invalid recovery screenshot")
+                    # VGA text and fbcon use different fonts. The two menu
+                    # lines must stay visible and status must add a third.
+                    def ink(y):
+                        return sum(pixels[y*width*3+48:(y+1)*width*3]) > 0
+                    bands = sum(ink(y) and (y == 0 or not ink(y-1)) for y in range(height))
+                    if bands != (2 if stage == "ready" else 3):
+                        raise RuntimeError(f"{fault} {stage}: unexpected text bands {bands}")
                     for code in [key, "ret"]:
                         request("send-key", keys=[dict(type="qcode", data=code)])
                         time.sleep(.18)
