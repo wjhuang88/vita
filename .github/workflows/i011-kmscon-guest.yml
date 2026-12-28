@@ -137,7 +137,7 @@ jobs:
             cp /transfer/ime /i011-ime
             printf "%s\n" "#!/bin/sh" "set -eu" "test -t 0" "test -t 1" "stty -echo" "id -u | sed s/^/uid=/ > /tmp/i011-session-ready" \
               "read -r keys" "test \"\$keys\" = zhongguo" \
-              "printf \"\\033[2J\\033[H中国\\n\"" "read -r next" "stty echo" "export HOME=/tmp" "exec /i011-ime" > /i011-session
+              "printf \"\\033[2J\\033[H中国\\n\"" "read -r next" "stty echo" "export HOME=/tmp LANG=C.UTF-8" "exec /i011-ime" > /i011-session
             printf "%s\n" "#!/bin/sh" "set -e" "exec 2>/dev/ttyS0" "id >&2" "tty >&2" "exec /bin/su -s /bin/sh -c /i011-session nobody" > /i011-launch-session
             chmod 755 /i011-session /i011-launch-session
             chmod 755 /init
