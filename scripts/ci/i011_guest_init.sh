@@ -15,6 +15,17 @@ cat /proc/cmdline
 recover() {
     set +x
     echo "I011_FAILURE=$1"
+    if test -n "${kms_pid:-}"; then
+        # Stop the graphical owner and any respawned session before switching VT.
+        killall -KILL kmscon 2>/dev/null || :
+        killall -KILL i011-ime 2>/dev/null || :
+        sleep 1
+        if pidof kmscon || pidof i011-ime; then
+            poweroff -f
+            exit 1
+        fi
+        echo I011_GRAPHICS_STOPPED
+    fi
     mkdir -p /tmp
     chmod 1777 /tmp
     cat > /i011-recover <<'MENU'
@@ -177,6 +188,21 @@ sleep 1
 grep -E "^$ime +.*--- SIGWINCH " /tmp/i011-strace | tail -n 2
 kill -0 "$ime"
 echo I011_RESTORED
-sleep 60
+display=$(pidof kmscon)
+if grep -qw vita_fault=kmscon-exit /proc/cmdline; then
+    kill -KILL "$display"
+    echo I011_KILLED=kmscon
+elif grep -qw vita_fault=ime-exit /proc/cmdline; then
+    kill -KILL "$ime"
+    echo I011_KILLED=ime
+fi
+# Watch the original PIDs so automatic login respawn cannot hide a crash.
+n=0
+while test "$n" -lt 60; do
+    sleep 1
+    kill -0 "$display" 2>/dev/null || recover kmscon-exit
+    kill -0 "$ime" 2>/dev/null || recover ime-exit
+    n=$((n+1))
+done
 kill "$kms_pid" 2>/dev/null || :
 poweroff -f

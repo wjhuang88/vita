@@ -39,7 +39,14 @@ def exercise(fault, tmp):
 
     try:
         lines = wait_for("I011_MENU=ready")
-        if "I011_FAILURE=" + fault not in lines or "VITA_I011_KMSCON_SESSION_READY" in lines:
+        if fault.endswith("-exit"):
+            required = ["VITA_I011_KMSCON_SESSION_READY", "I011_RESTORED",
+                        "I011_KILLED=" + fault.split("-")[0], "I011_FAILURE=" + fault,
+                        "I011_GRAPHICS_STOPPED", "I011_MENU=ready"]
+            positions = [lines.index(item) for item in required]
+            if positions != sorted(positions):
+                raise RuntimeError("unexpected crash recovery order")
+        elif "I011_FAILURE=" + fault not in lines or "VITA_I011_KMSCON_SESSION_READY" in lines:
             raise RuntimeError(f"{fault}: unexpected fallback reason")
         print(f"{fault}: tty2 ready after {time.monotonic()-start:.2f}s", flush=True)
         with socket.socket(socket.AF_UNIX) as sock:
@@ -93,6 +100,6 @@ def exercise(fault, tmp):
 
 
 if __name__ == "__main__":
-    for case in ("gpu", "font", "kmscon", "ime", "seatd"):
+    for case in ("gpu", "font", "kmscon", "ime", "seatd", "ime-exit", "kmscon-exit"):
         with tempfile.TemporaryDirectory() as directory:
             exercise(case, directory)

@@ -136,6 +136,7 @@ jobs:
             cp /guest-init.sh /init
             cp /transfer/ime /i011-ime
             printf "%s\n" "#!/bin/sh" "set -eu" "test -t 0" "test -t 1" "stty -echo" "id -u | sed s/^/uid=/ > /tmp/i011-session-ready" \
+              "if grep -Eq \"vita_fault=(ime|kmscon)-exit( |$)\" /proc/cmdline; then export HOME=/tmp LANG=C.UTF-8; exec /i011-ime; fi" \
               "read -r keys" "test \"\$keys\" = zhongguo" \
               "printf \"\\033[2J\\033[H中国\\n\"" "read -r next" "stty echo" "export HOME=/tmp LANG=C.UTF-8" "exec /i011-ime" > /i011-session
             printf "%s\n" "#!/bin/sh" "set -e" "exec 2>/dev/ttyS0" "id >&2" "tty >&2" "exec /bin/su -s /bin/sh -c /i011-session nobody" > /i011-launch-session
@@ -333,10 +334,35 @@ jobs:
                                           and any(c(8,x,4) == expected for x in range(13,24)))
                               wait_frame("candidate", candidate)
                               key("spc")
-                              wait_frame("committed", lambda c: c(4,7,4) == expected and not any(c(5,7,8))
+                              committed = wait_frame("committed", lambda c: c(4,7,4) == expected and not any(c(5,7,8))
                                          and c(1,1,3) == initial(1,1,3) and c(1,7,1) != initial(1,7,1)
                                          and c(8,1,width//8-2) == initial(8,1,width//8-2)
                                          and not any(c(8,19,width//8-20)))
+                              # Deliver the actual bracketed-paste wire sequence via the
+                              # virtual keyboard, including Enter and the submit shortcut.
+                              def chord(*codes):
+                                  command("send-key", {"keys": [{"type":"qcode","data":x} for x in codes],
+                                                       "hold-time": 35})
+                                  time.sleep(.1)
+                              def delimiter(last):
+                                  for code in ("esc","bracket_left","2","0",last):
+                                      chord(code)
+                                  chord("shift","grave_accent")
+                              delimiter("0")
+                              for letter in "zhongguo":
+                                  chord(letter)
+                              chord("ret")
+                              chord("ctrl","d")
+                              delimiter("1")
+                              def untouched(c):
+                                  return (c(1,1,7) == committed(1,1,7) and c(4,7,4) == expected
+                                          and c(8,1,width//8-2) == initial(8,1,width//8-2))
+                              wait_frame("paste-quarantined", lambda c: untouched(c) and not any(c(5,7,8)))
+                              chord("z")
+                              wait_frame("paste-resumed", lambda c: any(c(5,7,1)) and c(4,7,4) == expected
+                                         and c(1,1,7) == committed(1,1,7))
+                              chord("backspace")
+                              wait_frame("paste-cleared", lambda c: untouched(c) and not any(c(5,7,8)))
                   finally:
                       proc.terminate()
                       try:
