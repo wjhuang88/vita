@@ -175,6 +175,7 @@ jobs:
           grub-mkrescue -o transfer/guest.iso iso
           sha256sum transfer/guest.iso /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/seabios/bios-256k.bin > evidence/boot.sha256
           dpkg-query -W qemu-system-x86 ovmf seabios grub-pc-bin grub-efi-amd64-bin > evidence/boot-packages
+          wc -c transfer/guest.iso transfer/kernel transfer/root.cpio.gz > evidence/image-bytes
           for firmware in bios uefi; do
             sha256sum -c evidence/boot.sha256
             FIRMWARE="$firmware" python3 - <<'PY'
@@ -198,6 +199,7 @@ jobs:
                   args += ["-bios", "/usr/share/seabios/bios-256k.bin"]
               (ev / "session-command.json").write_text(json.dumps(args))
               with (ev / "session-qemu.log").open("wb") as log:
+                  started = time.monotonic()
                   proc = subprocess.Popen(args, stdout=log, stderr=log)
                   try:
                       deadline = time.monotonic() + 90
@@ -278,6 +280,51 @@ jobs:
                               # Header S=0 E=0, editor on row 4, preedit on 5, candidates on 8.
                               initial = wait_frame("ready", lambda c: any(c(1,1,7)) and any(c(8,1,8))
                                                    and any(c(3,1,10)) and not any(c(5,7,8)))
+                              boot_ms = round((time.monotonic()-started)*1000, 2)
+                              def marker(token):
+                                  for _ in range(100):
+                                      records = serial.read_text(errors="replace").splitlines()
+                                      if token in records:
+                                          return records
+                                      time.sleep(.1)
+                                  raise RuntimeError("missing " + token)
+                              marker("I011_RESIZED")
+                              wait_frame("80x24", lambda c: any(c(23,1,76)) and any(c(4,79,1))
+                                         and not any(c(0,81,20)))
+                              records = marker("I011_RESTORED")
+                              if "TERM=kmscon" not in records or not any(line.lower() in ("lang=c.utf-8", "lang=c.utf8") for line in records):
+                                  raise RuntimeError("unexpected terminal environment")
+                              if sum("--- SIGWINCH " in line for line in records) < 2:
+                                  raise RuntimeError("missing resize signals")
+                              wait_frame("restored", lambda c: c(0,81,20) == initial(0,81,20)
+                                         and any(c(0,81,20)) and not any(c(23,1,76)))
+                              # QMP injection through first observed preedit pixel. Include screenshot cost.
+                              samples = []
+                              sample = pathlib.Path(tmp) / "sample.ppm"
+                              for cycle in range(20):
+                                  for code in ("z", "backspace"):
+                                      t0 = time.monotonic()
+                                      command("send-key", {"keys": [{"type":"qcode","data":code}], "hold-time":30})
+                                      while time.monotonic()-t0 < 3:
+                                          command("screendump", {"filename": str(sample)})
+                                          raw = sample.read_bytes().split(b"\n",3)
+                                          if raw[:3] != [magic,size,depth] or len(raw[3]) != len(pixels):
+                                              raise RuntimeError("invalid timing frame")
+                                          def tile(row, col):
+                                              off = (row*16*width + col*8)*3
+                                              return b"".join(raw[3][j:j+24] for j in range(off,off+16*width*3,width*3))
+                                          if (any(tile(5,7)) == (code == "z") and tile(5,1) == initial(5,1,1)
+                                                  and tile(0,0) == initial(0,0,1)):
+                                              if code == "z":
+                                                  samples.append(round((time.monotonic()-t0)*1000,2))
+                                              break
+                                          time.sleep(.01)
+                                      else:
+                                          raise RuntimeError("preedit timing timeout: " + code)
+                                      time.sleep(.08)
+                              stats = dict(boot_to_tui_ms=boot_ms, preedit_ms=samples, p95_ms=sorted(samples)[18])
+                              (ev / "timing.json").write_text(json.dumps(stats))
+                              print("I011_TIMING", firmware, stats)
                               for letter in "zhongguo":
                                   key(letter)
                               def candidate(c):

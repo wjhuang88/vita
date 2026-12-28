@@ -141,7 +141,42 @@ done
 cat /tmp/i011-session-ready
 grep -Fxq 'uid=65534' /tmp/i011-session-ready
 echo VITA_I011_KMSCON_SESSION_READY
-# Host captures the graphical screen before terminating the disposable VM.
-sleep 45
+# Inspect the running editor, not its launcher. Only read selected fields.
+set +x
+n=0
+until ime=$(pidof i011-ime); do
+    n=$((n+1))
+    test "$n" -lt 30
+    sleep 1
+done
+sleep 2
+awk '{print "I011_TTY pid=" $1, "pgid=" $5, "sid=" $6, "tty_nr=" $7, "foreground=" $8
+      if ($5 <= 0 || $6 <= 0 || $7 == 0 || $5 != $8) exit 1}' "/proc/$ime/stat"
+awk '/^Uid:/ {print; if ($2 == 65534 && $3 == 65534 && $4 == 65534 && $5 == 65534) ok=1}
+     END {exit !ok}' "/proc/$ime/status"
+tr '\000' '\n' < "/proc/$ime/environ" | grep -E '^(TERM|LANG)='
+for p in "$ime" $(pidof kmscon); do
+    grep -E '^(Name|VmRSS|VmHWM):' "/proc/$p/status"
+done
+grep -E '^(MemTotal|MemAvailable):' /proc/meminfo
+wc -c /i011-ime /usr/libexec/kmscon/kmscon /usr/lib/kmscon/mod-unifont.so
+# Only one PTY exists in this disposable fixture. Verify its device number.
+test "$(awk '{print $7}' "/proc/$ime/stat")" = 34816
+original=$(stty size < /dev/pts/0)
+echo "I011_ORIGINAL=$original"
+set -- $original
+test "$1" -gt 24
+test "$2" -gt 80
+stty rows 24 cols 80 < /dev/pts/0
+test "$(stty size < /dev/pts/0)" = "24 80"
+echo I011_RESIZED
+sleep 4
+stty rows "$1" cols "$2" < /dev/pts/0
+test "$(stty size < /dev/pts/0)" = "$original"
+sleep 1
+grep -E "^$ime +.*--- SIGWINCH " /tmp/i011-strace | tail -n 2
+kill -0 "$ime"
+echo I011_RESTORED
+sleep 60
 kill "$kms_pid" 2>/dev/null || :
 poweroff -f
