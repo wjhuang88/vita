@@ -97,6 +97,7 @@ curl -fsSL --retry 3 https://github.com/kmscon/libtsm/archive/refs/tags/v4.5.0.t
 echo '7138e1a25b2e062937dd8221e1adef4433ce597bb3f1c8b616a606c7e46b505e99c2b04ba403d80730f181c5c0fc2b275a5fecb6a46c096d079a783c17fc9523  libtsm.tar.gz' | sha512sum -c -
 sha512sum libtsm.tar.gz > /evidence/libtsm.sha512
 tar xzf libtsm.tar.gz
+cp libtsm-4.5.0/COPYING /evidence/libtsm-COPYING
 meson setup tsm-build libtsm-4.5.0 --prefix=/usr --libdir=lib --wrap-mode=nofallback -Dtests=false
 meson compile -C tsm-build
 meson install -C tsm-build

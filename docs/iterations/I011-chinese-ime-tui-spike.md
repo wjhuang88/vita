@@ -183,7 +183,10 @@ covers musl preloading, CLI help, terminfo, US keymap data and source glyphs
 U+4E2D and U+56FD. Preserve the upstream GNU GPL notice for this backend
 and obtain human license review before distribution.
 
-Next verify automatic module loading without preload, explicit Unifont selection,
-seat and DRM2D in an isolated Guest. Require the same root content for BIOS
-and OVMF, direct keyboard input, pixel evidence and independent ASCII recovery.
-All graphical, performance, product and human acceptance gates remain open.
+## Stage 2 guest evidence — PR #50
+
+The [K2 VM report](../validation/I011-K2-GUEST.md) records the tested code
+revision, raw artifacts, firmware and keyboard matrix, startup and live
+fault tests, alternative stacks and outstanding review gates. The fixture
+boots a disposable GRUB ISO. It does not modify the product image.
+Keep #42 open pending independent review and disposition of residual work.
