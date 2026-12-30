@@ -67,7 +67,8 @@ apk add --no-cache \
     mpc1=1.3.1-r1 \
     mpdecimal=4.0.1-r0 \
     mpfr4=4.2.2-r0 \
-    musl-dev=1.2.6-r3 \
+    musl=1.2.6-r5 \
+    musl-dev=1.2.6-r5 \
     ncurses-terminfo-base=6.6_p20260516-r0 \
     ncurses=6.6_p20260516-r0 \
     nghttp2-libs=1.70.0-r0 \
