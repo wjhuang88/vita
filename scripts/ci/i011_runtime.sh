@@ -11,7 +11,7 @@ apk add --no-cache \
     libseat=0.9.3-r0 \
     libxkbcommon=1.13.1-r0 \
     libxml2=2.13.9-r5 \
-    musl=1.2.6-r3 \
+    musl=1.2.6-r5 \
     xkeyboard-config=2.47-r0 \
     xz-libs=5.8.5-r0 \
     zlib=1.4-r0

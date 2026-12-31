@@ -250,6 +250,7 @@ fn run_tui() -> io::Result<()> {
     let mut submitted = Vec::new();
     let mut decoder = Decoder::new();
     let receiver = spawn_raw_reader(Arc::clone(&stop));
+    let kmscon = std::env::var("TERM").is_ok_and(|term| term == "kmscon");
     let mut dirty = true;
 
     while !stop.load(Ordering::Relaxed) {
@@ -269,6 +270,17 @@ fn run_tui() -> io::Result<()> {
         // No TUI draw / candidate-cache rebuild on idle timeout.
         if dirty {
             let view = editor.view();
+            if kmscon {
+                // Incremental updates leave fragments of wide glyphs on Kmscon.
+                // Avoid querying cursor position while the raw reader owns stdin.
+                execute!(
+                    io::stdout(),
+                    crossterm::terminal::Clear(crossterm::terminal::ClearType::All)
+                )?;
+                // Each swap resets the previous buffer. Reset both for a fresh diff.
+                terminal.swap_buffers();
+                terminal.swap_buffers();
+            }
             terminal.draw(|frame| draw(frame, &view, &submitted))?;
             dirty = false;
         }

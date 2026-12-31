@@ -3,6 +3,7 @@ set -eu
 cd /tmp
 cp /etc/apk/repositories /evidence/repositories
 # Resolved on Alpine 3.24 x86_64 in CI 48995707771.
+# sqlite-libs revision refreshed after repository drift in CI 52915290764.
 apk add --no-cache \
     binutils=2.45.1-r1 \
     brotli-libs=1.2.1-r0 \
@@ -66,7 +67,8 @@ apk add --no-cache \
     mpc1=1.3.1-r1 \
     mpdecimal=4.0.1-r0 \
     mpfr4=4.2.2-r0 \
-    musl-dev=1.2.6-r3 \
+    musl=1.2.6-r5 \
+    musl-dev=1.2.6-r5 \
     ncurses-terminfo-base=6.6_p20260516-r0 \
     ncurses=6.6_p20260516-r0 \
     nghttp2-libs=1.70.0-r0 \
@@ -79,7 +81,7 @@ apk add --no-cache \
     python3=3.14.11-r0 \
     readline=8.3.3-r1 \
     samurai=1.2-r8 \
-    sqlite-libs=3.54.1-r0 \
+    sqlite-libs=3.54.1-r2 \
     xcb-proto-pyc=1.17.0-r1 \
     xcb-proto=1.17.0-r1 \
     xkeyboard-config=2.47-r0 \
@@ -96,6 +98,7 @@ curl -fsSL --retry 3 https://github.com/kmscon/libtsm/archive/refs/tags/v4.5.0.t
 echo '7138e1a25b2e062937dd8221e1adef4433ce597bb3f1c8b616a606c7e46b505e99c2b04ba403d80730f181c5c0fc2b275a5fecb6a46c096d079a783c17fc9523  libtsm.tar.gz' | sha512sum -c -
 sha512sum libtsm.tar.gz > /evidence/libtsm.sha512
 tar xzf libtsm.tar.gz
+cp libtsm-4.5.0/COPYING /evidence/libtsm-COPYING
 meson setup tsm-build libtsm-4.5.0 --prefix=/usr --libdir=lib --wrap-mode=nofallback -Dtests=false
 meson compile -C tsm-build
 meson install -C tsm-build
@@ -105,6 +108,42 @@ sha512sum kmscon.tar.gz > /evidence/source.sha512
 echo 'da3b7f2d8aaa624561369939928dbc479da4abd9600f623d3eb49a4674674b84f200c72618fa57996bb739b5b0600eabd9ff27b46c3808e0c52bc80416e096b5  kmscon.tar.gz' | sha512sum -c -
 tar xzf kmscon.tar.gz
 cd kmscon-10.0.0
+# I011 diagnostic build only. libseat can queue enable during open or
+# device enumeration. Dispatch once after the VT callbacks are installed,
+# before epoll blocks. Leave activation exclusively to the seat listener.
+src=src/uterm_vt_libseat.c
+awk '
+/^static void vt_libseat_destroy\(/ {
+    print "static void dispatch_initial_seat(struct ev_eloop *loop, void *unused, void *data)"
+    print "{"
+    print "    struct uterm_vt_libseat *vt = data;"
+    print "    (void)unused;"
+    print "    ev_eloop_unregister_pre_cb(loop, dispatch_initial_seat, vt);"
+    print "    if (libseat_dispatch(vt->libseat, 0) < 0)"
+    print "        log_warning(\"initial libseat dispatch failed: %m\");"
+    print "}"
+    destroy++
+}
+/^[[:space:]]*close_tty\(vt\);/ && !registered {
+    print "    ev_eloop_unregister_pre_cb(vt->base.eloop, dispatch_initial_seat, vt);"
+    cleanup++
+}
+/^[[:space:]]*ret = input_register_key_cb\(/ {
+    print "    ret = ev_eloop_register_pre_cb(vt->base.eloop, dispatch_initial_seat, vt);"
+    print "    if (ret) goto err_libseat_fd;"
+    registered++
+}
+/^err_libseat_fd:/ {
+    print
+    print "    ev_eloop_unregister_pre_cb(vt->base.eloop, dispatch_initial_seat, vt);"
+    rollback++
+    next
+}
+{ print }
+END { if (destroy != 1 || registered != 1 || cleanup != 1 || rollback != 1) exit 1 }
+' "$src" > "$src.new"
+mv "$src.new" "$src"
+cp "$src" /evidence/uterm_vt_libseat.c
 find . -iname '*license*' -o -iname '*copying*' -o -iname '*unifont*' > /evidence/source-inventory
 meson setup build --prefix=/usr --buildtype=release --wrap-mode=nofallback \
     -Dtests=false -Ddocs=disabled -Dvideo_drm2d=enabled -Dvideo_drm3d=disabled \
