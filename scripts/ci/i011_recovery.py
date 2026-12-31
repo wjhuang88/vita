@@ -1,4 +1,5 @@
 """Boot disposable fault fixtures and interact only through QEMU's keyboard."""
+import hashlib
 import json
 import socket
 import subprocess
@@ -7,13 +8,15 @@ import time
 from pathlib import Path
 
 
-def exercise(fault, tmp):
-    out = Path("evidence", "recovery-" + fault).resolve()
+def exercise(fault, tmp, reset=False):
+    out = Path("evidence", "recovery-" + fault + ("-reset" if reset else "")).resolve()
     out.mkdir()
     serial = out / "serial.log"
     endpoint = str(Path(tmp) / "qmp")
     cmdline = ("console=tty0 console=ttyS0 rdinit=/init panic=1 vita_kmscon=1 "
                "vita_backend=seatd vita_fault=" + fault)
+    if reset:
+        cmdline += " vita_reset=1"
     if fault == "gpu":
         cmdline += " module_blacklist=virtio_gpu"
     display = ["-vga", "std"] if fault == "gpu" else ["-vga", "none", "-device", "virtio-vga"]
@@ -76,17 +79,36 @@ def exercise(fault, tmp):
                     width, height = map(int, size.split())
                     if magic != b"P6" or depth != b"255" or len(pixels) != width*height*3:
                         raise RuntimeError("invalid recovery screenshot")
-                    # VGA text and fbcon use different fonts. The two menu
-                    # lines must stay visible and status must add a third.
-                    def ink(y):
-                        return sum(pixels[y*width*3+48:(y+1)*width*3]) > 0
-                    bands = sum(ink(y) and (y == 0 or not ink(y-1)) for y in range(height))
-                    if bands != (2 if stage == "ready" else 3):
-                        raise RuntimeError(f"{fault} {stage}: unexpected text bands {bands}")
+                    # Reviewed 42-column crops from artifact 18255378609.
+                    hashes = {
+                        720: ("f32d57eb6d91efe1300b5f2c5d6d7a482dea9328ab39faa1de03fa819ccce5b1",
+                              "02e196ef6fba847d4030d2d46389402b28e5fdafa40a1452aa364a22ae36be23"),
+                        1280: ("06adf743567fc7d3b06c32b4511bd58444e4f948c87f204a6a9ffd484e157d37",
+                               "6a0df5149d29371dcd40f6300e599ca389ec1ac6f48fd6602060878f4b3708c7"),
+                    }
+                    rows = 32 if stage == "ready" else 48
+                    crop = b"".join(pixels[y*width*3:(y*width+336)*3] for y in range(rows))
+                    if hashlib.sha256(crop).hexdigest() != hashes[width][stage == "status"]:
+                        raise RuntimeError(f"{fault}: unexpected {stage} text")
                     for code in [key, "ret"]:
                         request("send-key", keys=[dict(type="qcode", data=code)])
                         time.sleep(.18)
                 wait_for("I011_MENU=quit")
+                wait_for("I011_MENU_REAPED")
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    event = json.loads(stream.readline())
+                    if event.get("event") in ("RESET", "GUEST_PANICKED"):
+                        raise RuntimeError("unexpected reset or panic")
+                    if event.get("event") == "SHUTDOWN":
+                        (out / "shutdown.json").write_text(json.dumps(event))
+                        data = event["data"]
+                        reason = "guest-reset" if reset else "guest-shutdown"
+                        if data.get("guest") is not True or data.get("reason") != reason:
+                            raise RuntimeError(f"wrong shutdown reason: {event}")
+                        break
+                else:
+                    raise RuntimeError("missing QMP shutdown")
         if proc.wait(timeout=10):
             raise RuntimeError("unclean exit")
     except Exception:
@@ -103,3 +125,5 @@ if __name__ == "__main__":
     for case in ("gpu", "font", "kmscon", "ime", "seatd", "ime-exit", "kmscon-exit"):
         with tempfile.TemporaryDirectory() as directory:
             exercise(case, directory)
+    with tempfile.TemporaryDirectory() as directory:
+        exercise("gpu", directory, reset=True)

@@ -35,7 +35,7 @@ jobs:
           qemu-system-x86_64 --version > evidence/qemu-version
           dpkg-query -W qemu-system-x86 ovmf > evidence/packages
           python3 - <<'PY'
-          import json, os, pathlib, socket, subprocess, tempfile, time
+          import hashlib, json, os, pathlib, socket, subprocess, tempfile, time
           evidence = pathlib.Path("evidence").resolve()
           with tempfile.TemporaryDirectory() as tmp:
               endpoint = str(pathlib.Path(tmp) / "qmp.sock")
@@ -140,11 +140,11 @@ jobs:
             cp /boot/vmlinuz-virt /transfer/kernel
             cp /guest-init.sh /init
             cp /transfer/ime /i011-ime
-            printf "%s\n" "#!/bin/sh" "set -eu" "test -t 0" "test -t 1" "stty -echo" "id -u | sed s/^/uid=/ > /tmp/i011-session-ready" \
+            printf "%s\n" "#!/bin/sh" "set -eu" "test -t 0" "test -t 1" "stty -echo" "echo I011_FALSE_MARKER >&2" \
               "if grep -Eq \"vita_fault=(ime|kmscon)-exit( |$)\" /proc/cmdline; then export HOME=/tmp LANG=C.UTF-8; exec /i011-ime; fi" \
               "read -r keys" "test \"\$keys\" = zhongguo" \
               "printf \"\\033[2J\\033[H中国\\n\"" "read -r next" "stty echo" "export HOME=/tmp LANG=C.UTF-8" "exec /i011-ime" > /i011-session
-            printf "%s\n" "#!/bin/sh" "set -e" "exec 2>/dev/ttyS0" "id >&2" "tty >&2" "exec /bin/su -s /bin/sh -c /i011-session nobody" > /i011-launch-session
+            printf "%s\n" "#!/bin/sh" "set -e" "exec 2>&1" "exec /bin/su -s /bin/sh -c /i011-session nobody" > /i011-launch-session
             chmod 755 /i011-session /i011-launch-session
             chmod 755 /init
             cd /
@@ -185,7 +185,7 @@ jobs:
           for firmware in bios uefi; do
             sha256sum -c evidence/boot.sha256
             FIRMWARE="$firmware" python3 - <<'PY'
-          import json, os, pathlib, socket, subprocess, tempfile, time
+          import hashlib, json, os, pathlib, socket, subprocess, tempfile, time
           firmware = os.environ["FIRMWARE"]
           ev = pathlib.Path("evidence", firmware).resolve()
           ev.mkdir()
@@ -340,7 +340,8 @@ jobs:
                               wait_frame("candidate", candidate)
                               key("spc")
                               committed = wait_frame("committed", lambda c: c(4,7,4) == expected and not any(c(5,7,8))
-                                         and c(1,1,3) == initial(1,1,3) and c(1,7,1) != initial(1,7,1)
+                                         and hashlib.sha256(c(0,0,8)+c(1,0,8)).hexdigest()
+                                         == "afe1379652f4edae125eda7308f4151874145f7761957b46762d1ba1ede2f334"
                                          and c(8,1,width//8-2) == initial(8,1,width//8-2)
                                          and not any(c(8,19,width//8-20)))
                               # Deliver the actual bracketed-paste wire sequence via the
@@ -359,8 +360,10 @@ jobs:
                               chord("ret")
                               chord("ctrl","d")
                               delimiter("1")
+                              if "I011_FALSE_MARKER" in marker("I011_PASTE_RECEIVED"):
+                                  raise RuntimeError("child stderr reached supervisor serial")
                               def untouched(c):
-                                  return (c(1,1,7) == committed(1,1,7) and c(4,7,4) == expected
+                                  return (c(1,1,7) == committed(1,1,7) and c(4,0,width//8) == committed(4,0,width//8)
                                           and c(8,1,width//8-2) == initial(8,1,width//8-2))
                               wait_frame("paste-quarantined", lambda c: untouched(c) and not any(c(5,7,8)))
                               chord("z")

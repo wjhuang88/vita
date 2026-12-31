@@ -4,6 +4,26 @@ set -eu
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 mount -t devtmpfs devtmpfs /dev
+mkdir -p /run/private /sys/fs/cgroup
+chmod 700 /run/private
+chmod 600 /dev/ttyS0
+mount -t cgroup2 none /sys/fs/cgroup
+cg=/sys/fs/cgroup/i011
+mkdir "$cg"
+# Reap only after termination. Escalate for wrappers ignoring TERM.
+drain() {
+    for sig in TERM KILL; do
+        while read -r pid; do kill -"$sig" "$pid" 2>/dev/null || :; done < "$cg/cgroup.procs"
+        n=0
+        until grep -qx "populated 0" "$cg/cgroup.events"; do
+            n=$((n+1))
+            test "$n" -lt 3 || break
+            sleep 1
+        done
+        grep -qx "populated 0" "$cg/cgroup.events" && return 0
+    done
+    return 1
+}
 uname -a
 if test -d /sys/firmware/efi; then
     echo VITA_I011_BOOT_UEFI
@@ -16,18 +36,17 @@ recover() {
     set +x
     echo "I011_FAILURE=$1"
     if test -n "${kms_pid:-}"; then
-        # Stop the graphical owner and any respawned session before switching VT.
-        killall -KILL kmscon 2>/dev/null || :
-        killall -KILL i011-ime 2>/dev/null || :
-        sleep 1
-        if pidof kmscon || pidof i011-ime; then
-            poweroff -f
-            exit 1
-        fi
+        drain
+        wait "$kms_pid" || :
+        test ! -e "/proc/$kms_pid"
         echo I011_GRAPHICS_STOPPED
     fi
     mkdir -p /tmp
     chmod 1777 /tmp
+    # Old paths are deliberately poisoned to exercise stale-marker rejection.
+    /bin/su -s /bin/sh -c "echo stale > /tmp/menu-quit" nobody
+    mkdir -m 700 /run/recovery
+    chown 65534 /run/recovery
     cat > /i011-recover <<'MENU'
 #!/bin/sh
 set -eu
@@ -35,23 +54,23 @@ test "$(id -u)" = 65534
 test "$(tty)" = /dev/tty2
 stty sane -echo
 printf '\033[2J\033[HVITA ASCII RECOVERY\ns status   q shutdown\n'
-echo ready > /tmp/menu-ready
+echo ready > /run/recovery/ready
 while read -r action; do
     case "$action" in
         s) echo "Offline. No agent. Local UID 65534."
-           echo status > /tmp/menu-status ;;
-        q) echo quit > /tmp/menu-quit
+           echo status > /run/recovery/status ;;
+        q) echo quit > /run/recovery/quit
            exit 0 ;;
         *) echo "S or Q (lowercase)" ;;
     esac
 done
 MENU
     chmod 755 /i011-recover
-    openvt -c 2 -s -w -- /bin/su -s /bin/sh -c /i011-recover nobody &
+    /bin/sh -c 'echo 0 > /sys/fs/cgroup/i011/cgroup.procs; exec openvt -c 2 -s -w -- /bin/su -s /bin/sh -c /i011-recover nobody' &
     menu=$!
     for phase in ready status quit; do
         n=0
-        while ! test -s "/tmp/menu-$phase"; do
+        while ! test -s "/run/recovery/$phase"; do
             n=$((n+1))
             if test "$n" -ge 15; then
                 echo I011_MENU_TIMEOUT
@@ -60,10 +79,18 @@ MENU
             fi
             sleep 1
         done
+        test -f "/run/recovery/$phase"
+        test ! -L "/run/recovery/$phase"
+        test "$(head -c 16 "/run/recovery/$phase")" = "$phase"
         test "$phase" = quit || grep -Fxq tty2 /sys/class/tty/tty0/active
         echo "I011_MENU=$phase"
     done
-    wait "$menu"
+    sleep 1
+    drain
+    wait "$menu" || :
+    test ! -e "/proc/$menu"
+    echo I011_MENU_REAPED
+    if grep -qw vita_reset=1 /proc/cmdline; then reboot -f; fi
     poweroff -f
     exit 0
 }
@@ -131,26 +158,31 @@ fi
 export XKB_DEFAULT_LAYOUT=us LANG=C.UTF-8
 # Only the diagnostic display process has root device access.
 # The fixed noninteractive terminal payload drops to nobody.
-openvt -c 1 -s -w -- /bin/sh -c 'exec strace -f -tt -s 100 -o /tmp/i011-strace "$@" 2>/dev/ttyS0' kmscon /usr/libexec/kmscon/kmscon --debug "$seat_option" --vt 1 --drm --no-hwaccel --font-engine unifont --font-size 16 --xkb-layout us --no-issue --login -- /bin/sh /i011-launch-session &
+/bin/sh -c 'echo 0 > /sys/fs/cgroup/i011/cgroup.procs; exec openvt -c 1 -s -w -- /bin/sh -c "$@"' wrapper 'exec strace -ff -xx -e trace=read -s 100 -o /run/private/trace "$@" 2>/run/private/display.log' kmscon /usr/libexec/kmscon/kmscon --debug "$seat_option" --vt 1 --drm --no-hwaccel --font-engine unifont --font-size 16 --xkb-layout us --no-issue --login -- /bin/sh /i011-launch-session &
 kms_pid=$!
 i=0
-while ! test -s /tmp/i011-session-ready; do
+session_pid() {
+    while read -r pid; do
+        if awk '/^Uid:/ {exit !($2==65534 && $3==65534 && $4==65534 && $5==65534)}' "/proc/$pid/status" 2>/dev/null &&
+            test "$(readlink "/proc/$pid/fd/0")" = /dev/pts/0 &&
+            test "$(readlink "/proc/$pid/fd/2")" = /dev/pts/0 &&
+            tr '\000' '\n' < "/proc/$pid/cmdline" | grep -Exq '/i011-(session|ime)'; then
+            return 0
+        fi
+    done < "$cg/cgroup.procs"
+    return 1
+}
+while ! session_pid; do
     i=$((i+1))
     if ! kill -0 "$kms_pid" || test "$i" -ge 30; then
         echo VITA_I011_SESSION_FAILED
         cat /sys/class/tty/tty0/active
         ps
-        if test -f /tmp/i011-strace; then
-            echo VITA_I011_TRACE_BEGIN
-            tail -n 180 /tmp/i011-strace
-            echo VITA_I011_TRACE_END
-        fi
         recover session
     fi
     sleep 1
 done
-cat /tmp/i011-session-ready
-grep -Fxq 'uid=65534' /tmp/i011-session-ready
+echo uid=65534
 echo VITA_I011_KMSCON_SESSION_READY
 # Inspect the running editor, not its launcher. Only read selected fields.
 set +x
@@ -185,7 +217,7 @@ sleep 4
 stty rows "$1" cols "$2" < /dev/pts/0
 test "$(stty size < /dev/pts/0)" = "$original"
 sleep 1
-grep -E "^$ime +.*--- SIGWINCH " /tmp/i011-strace | tail -n 2
+grep -h '^--- SIGWINCH ' /run/private/trace.* | tail -n 2
 kill -0 "$ime"
 echo I011_RESTORED
 display=$(pidof kmscon)
@@ -200,9 +232,21 @@ fi
 n=0
 while test "$n" -lt 60; do
     sleep 1
+    if test ! -e /run/private/paste-ok; then
+        for thread in /proc/"$ime"/task/*; do
+            trace=/run/private/trace.$(basename "$thread")
+            test -f "$trace" || continue
+            if awk -F'"' '/^read\(0, "/ {printf "%s", $2}' "$trace" |
+                grep -Fq '\x1b\x5b\x32\x30\x30\x7e\x7a\x68\x6f\x6e\x67\x67\x75\x6f\x0d\x04\x1b\x5b\x32\x30\x31\x7e'; then
+                touch /run/private/paste-ok
+                echo I011_PASTE_RECEIVED
+            fi
+        done
+    fi
     kill -0 "$display" 2>/dev/null || recover kmscon-exit
     kill -0 "$ime" 2>/dev/null || recover ime-exit
     n=$((n+1))
 done
-kill "$kms_pid" 2>/dev/null || :
+drain
+wait "$kms_pid" || :
 poweroff -f
