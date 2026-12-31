@@ -94,7 +94,12 @@ def exercise(fault, tmp, reset=False):
                         request("send-key", keys=[dict(type="qcode", data=code)])
                         time.sleep(.18)
                 wait_for("I011_MENU=quit")
-                wait_for("I011_MENU_REAPED")
+                records = wait_for("I011_MENU_REAPED")
+                if reset and "I011_ESCALATE" not in records:
+                    raise RuntimeError("stuck menu did not exercise KILL escalation")
+                for phase in ("ready", "status", "quit"):
+                    if records.count("I011_MENU=" + phase) != 1:
+                        raise RuntimeError("duplicate menu phase")
                 deadline = time.monotonic() + 10
                 while time.monotonic() < deadline:
                     event = json.loads(stream.readline())

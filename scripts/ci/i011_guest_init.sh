@@ -13,7 +13,12 @@ mkdir "$cg"
 # Reap only after termination. Escalate for wrappers ignoring TERM.
 drain() {
     for sig in TERM KILL; do
-        while read -r pid; do kill -"$sig" "$pid" 2>/dev/null || :; done < "$cg/cgroup.procs"
+        if test "$sig" = KILL; then
+            echo I011_ESCALATE
+            echo 1 > "$cg/cgroup.kill"
+        else
+            while read -r pid; do kill -TERM "$pid" 2>/dev/null || :; done < "$cg/cgroup.procs"
+        fi
         n=0
         until grep -qx "populated 0" "$cg/cgroup.events"; do
             n=$((n+1))
@@ -23,6 +28,17 @@ drain() {
         grep -qx "populated 0" "$cg/cgroup.events" && return 0
     done
     return 1
+}
+check_reaped() {
+    test ! -e "/proc/$1"
+    grep -qx "populated 0" "$cg/cgroup.events"
+    # BusyBox ash runs as PID 1. Fail closed on unreaped adopted tasks.
+    for stat in /proc/[0-9]*/stat; do
+        if grep -Eq '^[0-9]+ \(.*\) Z 1 ' "$stat" 2>/dev/null; then
+            echo I011_UNREAPED
+            return 1
+        fi
+    done
 }
 uname -a
 if test -d /sys/firmware/efi; then
@@ -38,7 +54,7 @@ recover() {
     if test -n "${kms_pid:-}"; then
         drain
         wait "$kms_pid" || :
-        test ! -e "/proc/$kms_pid"
+        check_reaped "$kms_pid"
         echo I011_GRAPHICS_STOPPED
     fi
     mkdir -p /tmp
@@ -59,14 +75,20 @@ while read -r action; do
     case "$action" in
         s) echo "Offline. No agent. Local UID 65534."
            echo status > /run/recovery/status ;;
-        q) echo quit > /run/recovery/quit
+        q) test -f /run/recovery/status || continue
+           if grep -qw vita_reset=1 /proc/cmdline; then
+               trap '' TERM HUP
+               echo quit > /run/recovery/quit
+               exec sleep 90
+           fi
+           echo quit > /run/recovery/quit
            exit 0 ;;
         *) echo "S or Q (lowercase)" ;;
     esac
 done
 MENU
     chmod 755 /i011-recover
-    /bin/sh -c 'echo 0 > /sys/fs/cgroup/i011/cgroup.procs; exec openvt -c 2 -s -w -- /bin/su -s /bin/sh -c /i011-recover nobody' &
+    /bin/sh -ec 'echo 0 > /sys/fs/cgroup/i011/cgroup.procs; exec openvt -c 2 -s -w -- /bin/su -s /bin/sh -c /i011-recover nobody' &
     menu=$!
     for phase in ready status quit; do
         n=0
@@ -81,14 +103,14 @@ MENU
         done
         test -f "/run/recovery/$phase"
         test ! -L "/run/recovery/$phase"
-        test "$(head -c 16 "/run/recovery/$phase")" = "$phase"
+        printf '%s\n' "$phase" | cmp - "/run/recovery/$phase"
         test "$phase" = quit || grep -Fxq tty2 /sys/class/tty/tty0/active
         echo "I011_MENU=$phase"
     done
     sleep 1
     drain
     wait "$menu" || :
-    test ! -e "/proc/$menu"
+    check_reaped "$menu"
     echo I011_MENU_REAPED
     if grep -qw vita_reset=1 /proc/cmdline; then reboot -f; fi
     poweroff -f
@@ -158,7 +180,7 @@ fi
 export XKB_DEFAULT_LAYOUT=us LANG=C.UTF-8
 # Only the diagnostic display process has root device access.
 # The fixed noninteractive terminal payload drops to nobody.
-/bin/sh -c 'echo 0 > /sys/fs/cgroup/i011/cgroup.procs; exec openvt -c 1 -s -w -- /bin/sh -c "$@"' wrapper 'exec strace -ff -xx -e trace=read -s 100 -o /run/private/trace "$@" 2>/run/private/display.log' kmscon /usr/libexec/kmscon/kmscon --debug "$seat_option" --vt 1 --drm --no-hwaccel --font-engine unifont --font-size 16 --xkb-layout us --no-issue --login -- /bin/sh /i011-launch-session &
+/bin/sh -ec 'echo 0 > /sys/fs/cgroup/i011/cgroup.procs; exec openvt -c 1 -s -w -- /bin/sh -c "$@"' wrapper 'exec strace -ff -xx -e trace=read -s 100 -o /run/private/trace "$@" 2>/run/private/display.log' kmscon /usr/libexec/kmscon/kmscon --debug "$seat_option" --vt 1 --drm --no-hwaccel --font-engine unifont --font-size 16 --xkb-layout us --no-issue --login -- /bin/sh /i011-launch-session &
 kms_pid=$!
 i=0
 session_pid() {
